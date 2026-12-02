@@ -247,6 +247,15 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
 .cabinet.bonus .reel { aspect-ratio: 1 / 1.06; max-height: 225px }
 .cabinet.bonus .reel.spinning .reel-track { height: 200% }
 .reel.hesitating .reel-track { filter: blur(.25px) }
+.bonus-suspense .reel:nth-child(-n + 2)::after {
+  box-shadow: inset 0 0 0 2px #ffd78b, inset 0 0 18px #ffa344a8;
+  animation: suspense-glow .52s ease-in-out infinite alternate;
+}
+.bonus-suspense .reel:nth-child(-n + 2) .slot-tile:has(.bonus-symbol) {
+  background: #ffeac0; box-shadow: inset 0 0 0 2px #be732b, inset 0 0 22px #ffc26bb0;
+}
+.bonus-suspense .reel.hesitating::after { box-shadow: inset 0 0 0 2px #e2a35a, inset 0 0 20px #893f3d9c }
+@keyframes suspense-glow { to { box-shadow: inset 0 0 0 3px #fff5c3, inset 0 0 25px #ffae58d9 } }
 .slot-tile.matched { animation: flash .72s ease-in-out 2; background: #fae7cd; box-shadow: inset 0 0 0 2px #8d2942, inset 0 0 17px #9f32435c }
 @keyframes flash { 50% { box-shadow: inset 0 0 0 3px #ac3d53, inset 0 0 22px #ef9178a0 } }
 .cabinet.trigger .cabinet-edge, .cabinet.won .cabinet-edge { animation: glow .7s ease-in-out infinite alternate }
@@ -260,7 +269,7 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
   content: ''; position: absolute; inset-inline: 0; height: 34%;
   background: repeating-linear-gradient(#271328 0 10px, #3f2536 11px, #521f39 13px, #21101d 17px);
   box-shadow: 0 0 14px #120718, inset 0 0 24px #12091bc0;
-  animation: fold-slot-row .64s cubic-bezier(.32,.08,.28,1) both;
+  animation: fold-slot-row .73s cubic-bezier(.32,.08,.28,1) both;
 }
 .bonus-transition::before { top: 0; border-bottom: 2px solid #ffc981; --fold-y: -105% }
 .bonus-transition::after { bottom: 0; border-top: 2px solid #ffc981; --fold-y: 105% }
@@ -268,10 +277,12 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
   position: absolute; z-index: 1; top: 50%;
   filter: drop-shadow(0 0 10px #ffd483a8);
 }
-.transition-santa .symbol { position: absolute; inset: 0 }
-.unveiling-faces .bonus-transition { animation: unveil-faces .39s ease-out both }
+.transition-santa .symbol { position: absolute; inset: 5% 7% }
+.unveiling-faces .bonus-transition::before, .unveiling-faces .bonus-transition::after {
+  animation: unfold-slot-row .55s cubic-bezier(.22,.74,.28,1) both;
+}
 @keyframes fold-slot-row { from { transform: translateY(var(--fold-y)) } }
-@keyframes unveil-faces { 24% { opacity: .9 } to { opacity: 0; scale: 1.035 } }
+@keyframes unfold-slot-row { to { transform: translateY(var(--fold-y)) } }
 .deck { text-align: center; padding-top: 12px }
 .status:empty { display: none }
 .status { min-height: 2.45em; line-height: 1.2; display: grid; place-items: center; margin-bottom: 8px; color: #ffe6bc; font-size: .88rem }

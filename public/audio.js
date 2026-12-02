@@ -171,15 +171,83 @@ export function bonusChime() {
   });
 }
 
+function shout() {
+  const start = context.currentTime + .06;
+  const voice = context.createOscillator();
+  const level = context.createGain();
+  voice.type = 'sawtooth';
+  voice.frequency.setValueAtTime(165, start);
+  voice.frequency.exponentialRampToValueAtTime(237, start + .08);
+  voice.frequency.exponentialRampToValueAtTime(181, start + .27);
+  voice.frequency.exponentialRampToValueAtTime(102, start + .43);
+  level.gain.setValueAtTime(.0001, start);
+  level.gain.exponentialRampToValueAtTime(.64, start + .04);
+  level.gain.setValueAtTime(.46, start + .24);
+  level.gain.exponentialRampToValueAtTime(.0001, start + .46);
+  for (const [frequency, strength] of [[790, .72], [1220, .48], [2620, .26]]) {
+    const formant = context.createBiquadFilter();
+    const mix = context.createGain();
+    formant.type = 'bandpass';
+    formant.frequency.value = frequency;
+    formant.Q.value = 3.8;
+    mix.gain.value = strength;
+    voice.connect(formant).connect(mix).connect(level);
+  }
+  level.connect(effectsBus);
+  noise(0, .105, .19, 3050, 1.15);
+  noise(.26, .24, .12, 1180, 1.15);
+  voice.start(start);
+  voice.stop(start + .46);
+}
+
+function trombone() {
+  const now = context.currentTime;
+  [392, 370, 349, 261.63].forEach((note, index) => {
+    const time = now + index * .145;
+    const held = index === 3;
+    const end = time + (held ? .43 : .128);
+    const brass = context.createOscillator();
+    const mute = context.createBiquadFilter();
+    const level = context.createGain();
+    brass.type = 'sawtooth';
+    brass.frequency.setValueAtTime(note * 1.05, time);
+    brass.frequency.exponentialRampToValueAtTime(note, time + .035);
+    brass.frequency.exponentialRampToValueAtTime(note * (held ? .79 : .96), end);
+    mute.type = 'lowpass';
+    mute.Q.value = 2.4;
+    mute.frequency.setValueAtTime(590, time);
+    mute.frequency.exponentialRampToValueAtTime(held ? 1380 : 1850, time + .035);
+    mute.frequency.exponentialRampToValueAtTime(430, end);
+    level.gain.setValueAtTime(.0001, time);
+    level.gain.linearRampToValueAtTime(.27, time + .025);
+    level.gain.exponentialRampToValueAtTime(.14, end - .05);
+    level.gain.exponentialRampToValueAtTime(.0001, end);
+    brass.connect(mute).connect(level).connect(effectsBus);
+    brass.start(time);
+    brass.stop(end);
+  });
+}
+
+const missEffects = [[shout, 530], [trombone, 880]];
+let nextMiss = 0;
+
 export function missSound() {
-  duck(.32);
-  // Two springy squeaks followed by a low, soft raspberry.
-  tone(240, 0, .105, .17, 'triangle', 515);
-  tone(530, .085, .14, .14, 'sine', 287);
-  tone(170, .205, .20, .17, 'triangle', 68);
-  tone(164, .212, .17, .059, 'sawtooth', 71);
-  noise(.225, .155, .11, 460, .8);
-  tone(320, .34, .07, .069, 'sine', 780);
+  const [effect, duration] = missEffects[nextMiss];
+  nextMiss = (nextMiss + 1) % missEffects.length;
+  if (soundEnabled && context?.state === 'running') {
+    duck(duration / 1000);
+    effect();
+  }
+  return duration;
+}
+
+export function bonusSuspenseSound() {
+  duck(.95);
+  tone(98, 0, .44, .17, 'triangle', 65);
+  [392, 494, 587].forEach((note, index) => {
+    tone(note, .17 + index * .2, .37, .1, 'sine', note * 1.04);
+  });
+  noise(.25, .6, .058, 1520, 1.2);
 }
 
 export function payoutSound() {
@@ -193,8 +261,8 @@ export function payoutSound() {
 }
 
 export function bonusOpeningSound(beats) {
-  duck(.66);
-  noise(.015, .57, .086, 970, .66);
+  duck(beats.at(-1) / 1000 - .06);
+  noise(.015, .65, .086, 970, .66);
   const notes = [262, 392, 523];
   beats.forEach((beat, column) => {
     const time = beat / 1000;
