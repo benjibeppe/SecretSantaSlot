@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { assignment, paidLines, resultFor, BONUS_SYMBOL, LIMIT, reelGrid, symbols } from '../public/game.js';
+import { localEnvironment } from '../server/local-env.mjs';
+
+const { default: worker } = await import('../server/worker.js');
+test('sorteggio uno a uno per gruppi da 2 a 60 persone', () => {
+  for (const size of [2, 3, 10, 60]) {
+    const ids = Array.from({ length: size }, (_, i) => String(i));
+    for (let i = 0; i < 80; i++) {
+      const winners = assignment(ids);
+      assert.equal(new Set(winners).size, size);
+      assert(winners.every((winner, j) => winner !== ids[j]));
+    }
+  }
+});
+
+test('la slot mostra il tris Bonus e i simboli vincenti soltanto ai giri assegnati', () => {
+  const plan = { triggerAt: LIMIT.base, winAt: LIMIT.bonus };
+  const faces = [{ id: 'fra' }, { id: 'vale' }];
+  const winner = faces[0].id;
+  for (let spin = 1; spin <= LIMIT.base; spin++) {
+    const { cells, board, payouts } = resultFor('base', spin, plan, faces, winner);
+    assert.equal(cells.every(cell => cell === BONUS_SYMBOL), spin === LIMIT.base);
+    assert.deepEqual(payouts, paidLines(board));
+    assert(board.every(column => column.filter(cell => cell === BONUS_SYMBOL).length <= 1));
+  }
+  for (let spin = 1; spin <= LIMIT.bonus; spin++) {
+    const { cells, board, winRow } = resultFor('bonus', spin, plan, faces, winner);
+    assert.equal(cells.every(cell => cell === cells[0]), spin === LIMIT.bonus);
+    const matching = [0, 1, 2].filter(row => board.every(column => column[row] === board[0][row]));
+    if (spin === LIMIT.bonus) {
+      assert.deepEqual(matching, [winRow]);
+      assert.deepEqual(board.map(column => column[winRow]), [winner, winner, winner]);
+    } else {
+      assert.deepEqual(matching, []);
+      assert.equal(winRow, -1);
+    }
+  }
+});
+
+test('ogni tris orizzontale o diagonale paga uno shottino e Babbo Natale sblocca solo il Bonus', () => {
+  const all = Array.from({ length: 3 }, () => Array(3).fill('birra'));
+  assert.deepEqual(paidLines(all), [0, 1, 2, 3, 4]);
+  assert.deepEqual(paidLines([
+    [BONUS_SYMBOL, 'rum', 'tortellino'],
+    ['vino', BONUS_SYMBOL, 'cola'],
+    ['birra', 'foglia', BONUS_SYMBOL],
+  ]), []);
+  assert.deepEqual(paidLines([
+    ['birra', 'rum', 'cola'], ['rum', 'birra', 'vino'], ['cola', 'vino', 'birra'],
+  ]), [3]);
+});
+
+test('il tris Bonus esce in qualunque riga, con al massimo un Babbo Natale per colonna', () => {
+  const pool = symbols.map(([id]) => id);
+  const trigger = { phase: 'base', cells: [BONUS_SYMBOL, BONUS_SYMBOL, BONUS_SYMBOL] };
+  const variations = new Set();
+  for (let spin = 1; spin <= LIMIT.base; spin++) {
+    const grid = reelGrid(trigger, pool, spin);
+    assert.equal(grid.length, 3);
+    assert(grid.every(column => column.length === 3));
+    assert(grid.every(column => column.filter(cell => cell === BONUS_SYMBOL).length === 1));
+    variations.add(grid.map(column => column.indexOf(BONUS_SYMBOL)).join(','));
+    assert.deepEqual(reelGrid(trigger, pool, spin), grid);
+    const partial = reelGrid({ phase: 'base', cells: ['birra', BONUS_SYMBOL, 'canna'] }, pool, spin);
+    assert.deepEqual(partial.map(column => column.filter(cell => cell === BONUS_SYMBOL).length), [0, 1, 0]);
+  }
+  assert([...variations].some(rows => new Set(rows.split(',')).size > 1));
+
+  const saved = { phase: 'bonus', cells: ['a', 'a', 'a'] };
+  const restored = reelGrid(saved, ['a', 'b'], 10);
+  assert.deepEqual(restored.map(column => column[1]), ['a', 'a', 'a']);
+});
+
+test('link comune, permessi, sorteggio, doppio spin, riapertura e scontrini', async () => {
+  const { database, env } = localEnvironment();
+  const origin = 'https://local.test';
+  const admin = {
+    'oai-authenticated-user-id': 'local-organizer',
+    'oai-authenticated-user-email': env.ORGANIZER_EMAIL,
+  };
+  const call = (path, { headers, key, data, post = Boolean(data), allowedOrigin = origin } = {}) => {
+    const outgoing = new Headers(headers);
+    if (key) outgoing.set('Authorization', 'Bearer ' + key);
+    if (post) outgoing.set('Origin', allowedOrigin);
+    if (data && !(data instanceof FormData)) outgoing.set('Content-Type', 'application/json');
+    const body = data instanceof FormData ? data : data ? JSON.stringify(data) : undefined;
+    return worker.fetch(new Request(origin + '/api/' + path, { method: post ? 'POST' : 'GET', headers: outgoing, body }), env);
+  };
+  const photo = new File([new Uint8Array([0x52, 0x49, 0x46, 0x46])], 'test.webp', { type: 'image/webp' });
+  const form = (name, image) => {
+    const data = new FormData();
+    data.set('name', name);
+    if (image) data.set('photo', image);
+    return data;
+  };
+
+  assert.equal((await call('organizer')).status, 401);
+  const testOptions = await (await call('game/options')).json();
+  assert.equal(testOptions.testing, true);
+  assert.equal(new Set(testOptions.names).size, 5);
+  assert.equal((await call('organizer', { headers: { ...admin, 'oai-authenticated-user-email': 'friend@local.test' } })).status, 403);
+  assert.equal((await call('organizer/open', { headers: admin, post: true })).status, 400);
+  assert.equal((await call('organizer/participant', { headers: admin, data: form('Fra', photo) })).status, 200);
+  assert.equal((await call('organizer/participant', { headers: admin, data: form(' fRa ', photo) })).status, 409);
+  assert.equal((await call('organizer/participant', { headers: admin, data: form('Vale') })).status, 200);
+  const { participants: [fra, vale] } = await (await call('organizer', { headers: admin })).json();
+  assert.equal((await call('organizer/open', { headers: admin, post: true })).status, 400);
+  assert.equal((await call('organizer/participant/' + vale.id, { headers: admin, data: form('Vale', photo) })).status, 200);
+  assert.equal((await call('organizer/settings', { headers: admin, data: { budget: '20 €', date: '2026-12-24' } })).status, 200);
+  assert.equal((await call('game')).status, 401);
+  assert.equal((await call('game/identify', { data: { name: 'Fra' } })).status, 409);
+  assert.equal((await call('game', { key: 'a'.repeat(64) })).status, 401);
+  assert.deepEqual(await (await call('game', { key: fra.key })).json(), { name: 'Fra', phase: 'waiting' });
+  assert.equal((await call('photos/' + fra.id)).status, 401);
+  assert.equal((await call('photos/' + fra.id, { key: vale.key })).status, 404);
+  assert.equal((await call('game/enter', { key: fra.key, post: true })).status, 409);
+
+  const opened = await Promise.all([0, 1].map(() => call('organizer/open', { headers: admin, post: true })));
+  assert(opened.every(response => response.status === 200));
+  assert.deepEqual(await (await call('game/options')).json(), { testing: false, names: ['Fra', 'Vale'] });
+  assert.equal((await call('game/identify', { data: { name: 'Sconosciuto' } })).status, 404);
+  const login = await call('game/identify', { data: { name: '  fRa  ' } });
+  assert.equal(login.status, 200);
+  const session = login.headers.get('set-cookie');
+  assert.match(session, /HttpOnly; SameSite=Lax; Secure/);
+  const playerHeaders = { Cookie: session.split(';')[0] };
+  const namedPlayer = await login.json();
+  assert.equal(namedPlayer.name, 'Fra');
+  assert(!JSON.stringify(namedPlayer).includes(fra.key));
+  assert.equal((await (await call('game', { headers: playerHeaders })).json()).name, 'Fra');
+  assert.equal((await call('photos/' + fra.id, { headers: playerHeaders })).status, 200);
+  assert.match((await call('game/leave', { post: true, headers: playerHeaders })).headers.get('set-cookie'), /Max-Age=0/);
+  assert.equal((await call('organizer/remove/' + vale.id, { headers: admin, post: true })).status, 409);
+  assert.equal((await call('photos/' + fra.id, { key: vale.key })).headers.get('content-type'), 'image/webp');
+  database.exec('UPDATE participants SET trigger_at=20, win_at=10');
+  const play = (phase, number) => call('game/spin', { headers: playerHeaders, data: { phase, number } });
+  assert.equal((await call('game/enter', { key: fra.key, post: true })).status, 409);
+  assert.equal((await call('game/spin', { key: fra.key, data: { phase: 'base', number: 1 }, allowedOrigin: 'https://other.test' })).status, 403);
+  assert.equal((await play('base', 3)).status, 409);
+  const duplicate = await Promise.all([play('base', 1), play('base', 1)]);
+  const duplicateBodies = await Promise.all(duplicate.map(response => response.json()));
+  assert.deepEqual(duplicateBodies[0], duplicateBodies[1]);
+  assert.equal(duplicateBodies[0].state.baseCount, 1);
+  let shots = duplicateBodies[0].result.payouts.length;
+  assert.equal(duplicateBodies[0].state.shots, shots);
+
+  for (let spin = 2; spin <= 20; spin++) {
+    const response = await (await play('base', spin)).json();
+    assert.equal(response.result.cells.every(cell => cell === BONUS_SYMBOL), spin === 20);
+    shots += response.result.payouts.length;
+    assert.equal(response.state.shots, shots);
+  }
+  assert.equal((await (await call('game', { key: fra.key })).json()).phase, 'trigger');
+  assert.equal((await play('bonus', 1)).status, 409);
+  assert.equal((await (await call('game/enter', { key: fra.key, post: true })).json()).phase, 'bonus');
+  for (let spin = 1; spin <= 10; spin++) {
+    const response = await (await play('bonus', spin)).json();
+    assert.equal(response.result.cells.every(cell => cell === vale.id), spin === 10);
+    if (spin < 10) assert.equal(response.state.receipt, null);
+  }
+  const final = await (await call('game', { key: fra.key })).json();
+  assert.deepEqual(final.receipt, { id: vale.id, budget: '20 €', date: '2026-12-24' });
+  assert.equal(final.shots, shots);
+  const resumed = await (await call('game/identify', { data: { name: 'Fra' } })).json();
+  assert.deepEqual(resumed, final);
+  assert.equal((await (await call('game', { key: vale.key })).json()).receipt, null);
+  const retry = await (await play('base', 1)).json();
+  assert.equal(retry.state.phase, 'done');
+  assert.equal(retry.state.shots, shots);
+  const report = await (await call('organizer', { headers: admin })).json();
+  assert.deepEqual(report.participants.map(player => player.completed), [true, false]);
+  assert(report.participants.every(player => !('receipt' in player) && !('recipientId' in player)));
+  database.close();
+});
+
+test('i vecchi URL della demo rimandano al link comune', async () => {
+  const response = await worker.fetch(new Request('https://local.test/demo'), {});
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get('location'), '/');
+});

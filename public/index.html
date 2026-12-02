@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#170e13">
+  <meta name="description" content="Fai girare la slot e scopri a chi portare un regalo.">
+  <title>Secret Santa degli Amici</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css?v=reveal">
+  <script type="module" src="/app.js?v=reveal"></script>
+</head>
+<body>
+  <div id="startup" class="startup" hidden>
+    <div class="startup-scene" aria-hidden="true">
+      <div id="startup-upper" class="startup-belt startup-belt--upper"></div>
+      <div id="startup-lower" class="startup-belt startup-belt--lower"></div>
+    </div>
+    <div class="startup-stage">
+      <div class="startup-marquee">
+        <h2>Secret Santa <em>degli Amici</em></h2>
+        <div class="startup-crest" aria-hidden="true">✦</div>
+        <div class="startup-reels" id="startup-reels"></div>
+      </div>
+      <div class="startup-console">
+        <button id="startup-go" class="startup-go" type="button" hidden>AVVIA LA SLOT</button>
+        <div id="startup-loading">
+          <div class="startup-copy"><span>Caricamento della slot</span><strong id="startup-percent" aria-hidden="true">0%</strong></div>
+          <div class="startup-progress" id="startup-progress" role="progressbar" aria-label="Caricamento della slot" aria-valuenow="0">
+            <span id="startup-fill"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="bonus-burst" class="bonus-burst" aria-hidden="true" hidden>
+    <div class="burst-beams"></div>
+    <div class="burst-waves"></div>
+    <div class="burst-sparks" id="burst-sparks"></div>
+    <div class="burst-title"><span>✦</span><strong>BONUS!</strong><span>✦</span></div>
+  </div>
+  <header class="top">
+    <h1 class="dedication">NON C’È PIÙ GRANDE REGALO DELL’AMICIZIA</h1>
+  </header>
+  <main id="main">
+    <div id="game-layout" class="game-layout">
+      <section id="arcade" class="arcade" aria-label="Slot del Secret Santa">
+        <div class="cabinet" id="cabinet">
+          <div class="cabinet-edge" aria-hidden="true"></div>
+          <div class="cabinet-inset">
+            <div class="marquee">
+              <span class="marquee-star" aria-hidden="true">✦</span>
+              <strong id="marquee-title">LA SLOT DEL<br>SECRET SANTA</strong>
+              <span class="marquee-star" aria-hidden="true">✦</span>
+            </div>
+            <div class="reel-frame" id="reel-frame" hidden>
+              <div class="reel-board">
+                <div id="reels" class="reels" aria-label="Tre rulli di tre simboli"></div>
+                <svg id="payout-lines" class="payout-lines" viewBox="0 0 300 300" preserveAspectRatio="none" aria-hidden="true"></svg>
+              </div>
+              <div id="shot-award" class="shot-award" aria-hidden="true" hidden></div>
+              <div class="shutter" aria-hidden="true"></div>
+              <article class="receipt" id="receipt" aria-label="Scontrino del regalo" hidden></article>
+            </div>
+            <div class="deck">
+              <div class="status" id="status" role="status">Apertura della slot…</div>
+              <form id="identify" class="identify" hidden>
+                <label for="player-name">Chi sei?</label>
+                <select id="player-name" name="name" required>
+                  <option value="">Scegli il tuo nome</option>
+                </select>
+                <button class="play" id="identify-submit" type="submit">INIZIA A GIOCARE</button>
+              </form>
+              <button id="play" class="play" type="button" hidden>
+                <span class="play-icon" aria-hidden="true">▶</span>
+                <svg class="spin-arrows" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M13 44A37 37 0 0 1 82 32m-3-15 5 17-17-2M87 56A37 37 0 0 1 18 68m3 15-5-17 17 2"/>
+                </svg>
+                <span id="play-label">SPIN</span>
+              </button>
+              <button type="button" id="change-player" class="change-player" hidden></button>
+            </div>
+            <div class="meter" id="meter" hidden>
+              <span class="shot-meter" id="shot-meter">Shottini <strong id="shots">0</strong></span>
+              <span id="turns" class="turns">0 / 20 GIRI</span>
+            </div>
+          </div>
+          <div class="lever" aria-hidden="true"><span></span></div>
+        </div>
+      </section>
+      <div id="confetti" class="confetti" aria-hidden="true"></div>
+    </div>
+    <section id="admin" class="admin" hidden aria-labelledby="admin-title">
+      <div class="eyebrow"><span aria-hidden="true">✧</span> SECRET SANTA DEGLI AMICI</div>
+      <h1 id="admin-title">Organizzatore</h1>
+      <p id="admin-message" role="status">Caricamento…</p>
+      <a class="button secondary" id="admin-signin" href="/signin-with-chatgpt?return_to=%2Forganizzatore" target="_top" hidden>Accedi con ChatGPT</a>
+      <div id="admin-panel" hidden>
+        <section class="admin-card">
+          <div class="admin-card-header"><h2>Partecipanti</h2><button class="button secondary" id="copy-shared-link" type="button">Copia link comune</button></div>
+          <div id="participant-list"></div>
+          <form id="add-participant" class="admin-form">
+            <label>Nome<input type="text" name="name" maxlength="60" required></label>
+            <label>Foto<input type="file" name="photo" accept="image/jpeg,image/png,image/webp,image/avif"></label>
+            <button type="submit" class="button secondary">Aggiungi</button>
+          </form>
+        </section>
+        <section class="admin-card">
+          <h2>Scontrino</h2>
+          <form id="settings" class="admin-form">
+            <label>Budget <input type="text" name="budget" maxlength="40" placeholder="Es. 20 €"></label>
+            <label>Data dello scambio <input type="date" name="date"></label>
+            <button type="submit" class="button secondary">Salva</button>
+          </form>
+        </section>
+        <button id="open-draw" type="button" class="button">Apri estrazione</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

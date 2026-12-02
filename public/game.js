@@ -1,0 +1,110 @@
+export const LIMIT = { base: 20, bonus: 10 };
+// Keep the stored symbol id so existing spins retain their result.
+export const BONUS_SYMBOL = 'campanello';
+export const REELS = 3;
+export const PAYOUT_LINES = [[0, 0, 0], [1, 1, 1], [2, 2, 2], [0, 1, 2], [2, 1, 0]];
+export const symbols = [
+  ['birra', 'Birra'], ['rum', 'Rum'], ['vino', 'Vino'], ['tortellino', 'Tortellino'],
+  ['foglia', 'Cannabis'], ['svapo', 'Svapo'], ['iqos', 'IQOS'], ['bologna', 'Stemma del Bologna'],
+  ['canna', 'Canna'], ['cola', 'Coca-Cola'], [BONUS_SYMBOL, 'Babbo Natale Bonus'],
+];
+
+// Each stored base symbol belongs to one column. Its row is cosmetic and stable.
+export function reelGrid({ phase, cells, board }, pool, spin = 0) {
+  if (board) return board;
+  const base = phase === 'base';
+  const fillers = base ? pool.filter(cell => cell !== BONUS_SYMBOL) : pool;
+  let seed = 2166136261;
+  for (const character of [phase, spin, ...cells].join('|')) {
+    seed = Math.imul(seed ^ character.charCodeAt(0), 16777619);
+  }
+  const index = length => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor(seed / 2 ** 32 * length);
+  };
+  const grid = cells.map(cell => {
+    const column = [fillers[index(fillers.length)], cell, fillers[index(fillers.length)]];
+    if (base && cell === BONUS_SYMBOL) {
+      const row = index(column.length);
+      [column[1], column[row]] = [column[row], column[1]];
+    }
+    return column;
+  });
+  if (!base) {
+    for (const row of [0, 2]) {
+      if (!grid.every(column => column[row] === grid[0][row])) continue;
+      const different = pool.filter(cell => cell !== grid[0][row]);
+      if (different.length) grid[REELS - 1][row] = different[index(different.length)];
+    }
+  }
+  return grid;
+}
+
+export function paidLines(board) {
+  return PAYOUT_LINES.flatMap((rows, line) => {
+    const first = board[0][rows[0]];
+    return first && first !== BONUS_SYMBOL && rows.every((row, column) => board[column][row] === first)
+      ? [line] : [];
+  });
+}
+
+export function randomInt(max) {
+  const values = new Uint32Array(1);
+  const ceiling = 2 ** 32 - (2 ** 32 % max);
+  do crypto.getRandomValues(values); while (values[0] >= ceiling);
+  return values[0] % max;
+}
+
+export function assignment(ids) {
+  let shuffled;
+  do {
+    shuffled = [...ids];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = randomInt(i + 1);
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+  } while (shuffled.some((id, i) => id === ids[i]));
+  return shuffled;
+}
+
+export const randomPlan = () => ({
+  triggerAt: 1 + randomInt(LIMIT.base),
+  winAt: 1 + randomInt(LIMIT.bonus),
+});
+
+export function resultFor(phase, number, plan, faces, recipientId) {
+  const base = phase === 'base';
+  const trigger = base && number === plan.triggerAt;
+  const won = !base && number === plan.winAt;
+  const pool = base ? symbols.filter(([id]) => id !== BONUS_SYMBOL).map(([id]) => id)
+    : faces.map(face => face.id);
+  const pick = () => base && randomInt(5) === 0 ? BONUS_SYMBOL : pool[randomInt(pool.length)];
+  const cells = trigger || won ? Array(REELS).fill(trigger ? BONUS_SYMBOL : recipientId) : Array.from({ length: REELS }, pick);
+  if (!base && !won && randomInt(4) === 0) cells[1] = cells[0];
+  if (!trigger && !won && cells.every(cell => cell === cells[0]) && (!base || cells[0] === BONUS_SYMBOL)) {
+    const different = pool.filter(cell => cell !== cells[0]);
+    cells[2] = different[randomInt(different.length)];
+  }
+  const result = { phase, cells };
+  const board = reelGrid(result, pool, number);
+  if (!base) {
+    const winRow = won ? randomInt(REELS) : -1;
+    if (won && winRow !== 1) {
+      for (const column of board) [column[1], column[winRow]] = [column[winRow], column[1]];
+    }
+    for (let row = 0; row < REELS; row++) {
+      if (row === winRow || !board.every(column => column[row] === board[0][row])) continue;
+      const different = pool.filter(cell => cell !== board[0][row]);
+      board[REELS - 1][row] = different[randomInt(different.length)];
+    }
+    return { ...result, board, winRow };
+  }
+
+  if (!trigger && !paidLines(board).length && randomInt(4) === 0) {
+    const eligible = PAYOUT_LINES.filter(rows => rows.every((row, column) => board[column][row] !== BONUS_SYMBOL));
+    const rows = eligible[randomInt(eligible.length)];
+    const symbol = board[0][rows[0]];
+    rows.forEach((row, column) => { board[column][row] = symbol; });
+  }
+  return { ...result, board, payouts: paidLines(board) };
+}
