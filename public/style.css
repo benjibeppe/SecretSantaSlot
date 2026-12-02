@@ -216,7 +216,7 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
   width: min(93cqw, calc(86cqh * var(--sprite-ratio)));
   margin-bottom: 8cqh; background: url('/babbo-natale-bonus.webp') center / contain no-repeat;
 }
-.reel .bonus-symbol .illustration { animation: bonus-pulse 1.6s ease-in-out infinite }
+.reel .bonus-symbol .illustration, .transition-santa .bonus-symbol .illustration { animation: bonus-pulse 1.6s ease-in-out infinite }
 .reel .bonus-symbol::after {
   content: '✦'; position: absolute; top: 3%; left: calc(50% + 42cqh);
   color: #a64c27; font: bold clamp(11px, 26cqh, 20px)/1 Georgia,serif;
@@ -253,9 +253,25 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
 @keyframes glow { to { filter: drop-shadow(0 0 10px #fdd06e); border-color: #fff3cc } }
 .cabinet.bonus .cabinet-inset { background: radial-gradient(ellipse at 50% 0,#50345d,#32203c 62%,#211427) }
 .cabinet.bonus .marquee { background: radial-gradient(ellipse at 50% 0,#5d345c,#251326 70%) }
-.shutter { position: absolute; z-index: 3; inset: 0; transform: translateY(-110%); background: repeating-linear-gradient(#302332 0 7px,#5b4b55 8px,#19171f 12px,#3c3036 14px); border-bottom: 4px solid #d1a96e; box-shadow: 0 6px 20px #000b }
-.cabinet.switching .shutter { animation: raise .9s ease-in-out both }
-@keyframes raise { 0%,100% { transform: translateY(-110%) } 40%,55% { transform: translateY(0) } }
+.reel-frame.folding-rows { display: grid; align-content: center }
+.reel-frame.folding-rows:not(.unveiling-faces) .slot-tile .bonus-symbol { visibility: hidden }
+.bonus-transition { position: absolute; z-index: 4; inset: 0; overflow: hidden; pointer-events: none }
+.bonus-transition::before, .bonus-transition::after {
+  content: ''; position: absolute; inset-inline: 0; height: 34%;
+  background: repeating-linear-gradient(#271328 0 10px, #3f2536 11px, #521f39 13px, #21101d 17px);
+  box-shadow: 0 0 14px #120718, inset 0 0 24px #12091bc0;
+  animation: fold-slot-row .64s cubic-bezier(.32,.08,.28,1) both;
+}
+.bonus-transition::before { top: 0; border-bottom: 2px solid #ffc981; --fold-y: -105% }
+.bonus-transition::after { bottom: 0; border-top: 2px solid #ffc981; --fold-y: 105% }
+.transition-santa {
+  position: absolute; z-index: 1; top: 50%;
+  filter: drop-shadow(0 0 10px #ffd483a8);
+}
+.transition-santa .symbol { position: absolute; inset: 0 }
+.unveiling-faces .bonus-transition { animation: unveil-faces .39s ease-out both }
+@keyframes fold-slot-row { from { transform: translateY(var(--fold-y)) } }
+@keyframes unveil-faces { 24% { opacity: .9 } to { opacity: 0; scale: 1.035 } }
 .deck { text-align: center; padding-top: 12px }
 .status:empty { display: none }
 .status { min-height: 2.45em; line-height: 1.2; display: grid; place-items: center; margin-bottom: 8px; color: #ffe6bc; font-size: .88rem }

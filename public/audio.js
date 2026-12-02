@@ -192,14 +192,17 @@ export function payoutSound() {
   noise(.22, .21, .075, 2750, .72);
 }
 
-export function shutterSound() {
-  duck(.92);
-  for (let i = 0; i < 13; i++) {
-    tone(70 + i * 7, .07 + i * .048, .09, .052, 'triangle', 49);
-    noise(.06 + i * .048, .071, .095, 630 + i * 41, .85);
-  }
-  tone(92, .74, .19, .2, 'triangle', 40);
-  noise(.74, .19, .23, 350, .52);
+export function bonusOpeningSound(beats) {
+  duck(.66);
+  noise(.015, .57, .086, 970, .66);
+  const notes = [262, 392, 523];
+  beats.forEach((beat, column) => {
+    const time = beat / 1000;
+    tone(112, time, .15, .16, 'triangle', 49);
+    tone(notes[column], time, .26, .13);
+    tone(notes[column] * 2, time, .22, .066);
+    noise(time, .075, .13, 1750, .9);
+  });
 }
 
 export function winSound() {

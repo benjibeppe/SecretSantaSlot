@@ -2,9 +2,9 @@ import {
   LIMIT, BONUS_SYMBOL, REELS, PAYOUT_LINES, symbols, randomInt, randomPlan, resultFor, reelGrid,
 } from './game.js?v=menu';
 import {
-  audioEnabled, unlockAudio, startSound, endSpinSound, stopSound, tickSound, bonusChime, shutterSound, winSound,
+  audioEnabled, unlockAudio, startSound, endSpinSound, stopSound, tickSound, bonusChime, bonusOpeningSound, winSound,
   missSound, payoutSound, setMusicScene,
-} from './audio.js?v=reveal';
+} from './audio.js?v=tre-babbi';
 
 const $ = id => document.getElementById(id);
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -507,13 +507,71 @@ async function spin() {
 
 async function enter() {
   const next = trial ? { ...game, phase: 'bonus' } : await api('game/enter', { post: true });
-  cabinet.classList.add('switching');
-  shutterSound();
-  await delay(400);
-  game = next;
-  render();
-  await delay(510);
-  cabinet.classList.remove('switching');
+  const winners = reels.map(({ track }) => track.querySelector('.bonus-symbol'));
+  if (motion.matches || !cabinet.animate || winners.some(winner => !winner)) {
+    game = next;
+    render();
+    return;
+  }
+
+  const frame = $('reel-frame');
+  const curtain = $('bonus-transition');
+  const bounds = frame.getBoundingClientRect();
+  const centerY = bounds.top + bounds.height / 2;
+  const beats = [360, 540, 720];
+  const arrivals = [];
+  const santas = winners.map((winner, column) => {
+    const rect = winner.getBoundingClientRect();
+    const santa = element('div', 'transition-santa');
+    santa.style.left = (rect.left + rect.width / 2 - bounds.left - frame.clientLeft) + 'px';
+    santa.style.width = rect.width + 'px';
+    santa.style.height = rect.height + 'px';
+    const copy = winner.cloneNode(true);
+    santa.append(copy);
+    const pulseTime = winner.querySelector('.santa').getAnimations()[0]?.currentTime;
+    if (typeof pulseTime === 'number') copy.querySelector('.santa').style.animationDelay = -pulseTime + 'ms';
+    const offset = rect.top + rect.height / 2 - centerY;
+    arrivals.push({
+      from: 'translate(-50%, calc(-50% + ' + offset + 'px))',
+      duration: beats[column],
+    });
+    return santa;
+  });
+  curtain.replaceChildren(...santas);
+  curtain.hidden = false;
+  frame.classList.add('folding-rows');
+  showPayout([]);
+  bonusOpeningSound(beats);
+
+  try {
+    santas.forEach((santa, column) => {
+      const { from, duration } = arrivals[column];
+      santa.animate([
+        { transform: from },
+        { transform: 'translate(-50%, -50%) scale(1.13)', offset: .86 },
+        { transform: 'translate(-50%, -50%) scale(1.06)' },
+      ], { duration: duration - column * 55, delay: column * 55, easing: 'cubic-bezier(.36,.03,.24,1)', fill: 'both' });
+    });
+    await delay(beats.at(-1));
+    game = next;
+    render();
+    frame.classList.add('unveiling-faces');
+    const height = frame.getBoundingClientRect().height;
+    const above = Math.max(0, bounds.height - height);
+    const change = frame.animate([
+      { height: bounds.height + 'px' },
+      { height: height + 'px' },
+    ], { duration: 560, easing: 'cubic-bezier(.22,.74,.28,1)' });
+    $('reels').animate([
+      { opacity: 0, clipPath: 'inset(' + Math.min(37, above / 2 / height * 100) + '% 0 round 5px)' },
+      { opacity: 1, clipPath: 'inset(0 round 5px)' },
+    ], { duration: 500, easing: 'ease-out' });
+    await change.finished;
+  } finally {
+    frame.classList.remove('folding-rows', 'unveiling-faces');
+    curtain.hidden = true;
+    curtain.replaceChildren();
+  }
 }
 
 async function loadGame(signal) {
