@@ -9,8 +9,7 @@ let music;
 let musicTrack;
 let duckTimer;
 let musicScene = 'intro';
-let soundEnabled = true;
-let musicEnabled = true;
+let muted = false;
 const volume = { effects: .82, music: .54 };
 
 function initialize() {
@@ -19,7 +18,7 @@ function initialize() {
   context = new Audio();
   const compressor = context.createDynamicsCompressor();
   effectsBus = context.createGain();
-  effectsBus.gain.value = soundEnabled ? volume.effects : 0;
+  effectsBus.gain.value = muted ? 0 : volume.effects;
   effectsBus.connect(compressor);
   compressor.connect(context.destination);
 
@@ -28,17 +27,16 @@ function initialize() {
   for (let i = 0; i < channel.length; i++) channel[i] = Math.random() * 2 - 1;
 }
 
-export function audioEnabled(sound, music) {
-  soundEnabled = sound;
-  musicEnabled = music;
-  if (!music) return;
-  if (!musicEnabled) music.pause();
+export function setAudioMuted(value) {
+  muted = value;
+  if (effectsBus) effectsBus.gain.value = muted ? 0 : volume.effects;
+  if (muted) music?.pause();
 }
 
 export function unlockAudio() {
   // Start native playback directly in the gesture, independently of Web Audio.
   const playing = playMusic();
-  if (soundEnabled) {
+  if (!muted) {
     try {
       if (!context) initialize();
       if (context) {
@@ -70,7 +68,7 @@ export function setMusicScene(scene) {
 }
 
 export async function playMusic() {
-  if (!musicEnabled) return false;
+  if (muted) return false;
   try {
     if (!music) {
       music = new Audio();
@@ -90,14 +88,14 @@ export async function playMusic() {
 }
 
 function duck(seconds) {
-  if (!soundEnabled || !musicEnabled || !music || music.paused) return;
+  if (muted || !music || music.paused) return;
   clearTimeout(duckTimer);
   music.volume = volume.music * .36;
   duckTimer = setTimeout(() => { music.volume = volume.music; }, seconds * 1000);
 }
 
 function tone(frequency, delay, duration, level, type = 'sine', ending = frequency) {
-  if (!soundEnabled || context?.state !== 'running') return;
+  if (muted || context?.state !== 'running') return;
   const time = context.currentTime + delay;
   const oscillator = context.createOscillator();
   const envelope = context.createGain();
@@ -113,7 +111,7 @@ function tone(frequency, delay, duration, level, type = 'sine', ending = frequen
 }
 
 function noise(delay, duration, level, frequency, width = 1) {
-  if (!soundEnabled || context?.state !== 'running') return;
+  if (muted || context?.state !== 'running') return;
   const time = context.currentTime + delay;
   const source = context.createBufferSource();
   const filter = context.createBiquadFilter();
@@ -135,7 +133,7 @@ export function startSound() {
   tone(122, 0, .22, .21, 'triangle', 58);
   tone(294, .055, .20, .09, 'triangle', 440);
   noise(0, .17, .17, 1280, .72);
-  if (!soundEnabled || context?.state !== 'running') return;
+  if (muted || context?.state !== 'running') return;
   if (rolling) endSpinSound();
   const source = context.createBufferSource();
   const filter = context.createBiquadFilter();
@@ -222,7 +220,7 @@ export function missSound() {
   const sample = playTromboneNext && sadTrombone.buffer;
   playTromboneNext = !playTromboneNext;
   const duration = sample ? sample.duration : .53;
-  if (soundEnabled && context?.state === 'running') {
+  if (!muted && context?.state === 'running') {
     duck(duration);
     if (sample) playEffect(sample);
     else shout();
@@ -281,7 +279,7 @@ function playEffect(buffer) {
 }
 
 export function playSantaLaugh() {
-  if (!soundEnabled || context?.state !== 'running' || !santaGreeting.buffer) return;
+  if (muted || context?.state !== 'running' || !santaGreeting.buffer) return;
   duck(santaGreeting.buffer.duration);
   playEffect(santaGreeting.buffer);
 }

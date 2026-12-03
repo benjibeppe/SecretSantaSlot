@@ -3,6 +3,18 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
+function inTransaction(database, work) {
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    const result = work();
+    database.exec('COMMIT');
+    return result;
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
+}
+
 export function localEnvironment(directory) {
   if (directory) mkdirSync(directory, { recursive: true });
   const database = new DatabaseSync(directory ? join(directory, 'data.sqlite') : ':memory:');
@@ -11,14 +23,9 @@ export function localEnvironment(directory) {
   if (!existing) database.exec(readFileSync(new URL('../drizzle/0000_secret_santa.sql', import.meta.url), 'utf8'));
   const groups = database.prepare("SELECT name FROM sqlite_master WHERE name='secret_santa_groups'").get();
   if (!groups) {
-    database.exec('BEGIN IMMEDIATE');
-    try {
+    inTransaction(database, () => {
       database.exec(readFileSync(new URL('../drizzle/0001_group_codes.sql', import.meta.url), 'utf8'));
-      database.exec('COMMIT');
-    } catch (error) {
-      database.exec('ROLLBACK');
-      throw error;
-    }
+    });
   }
 
   const memory = new Map();
@@ -36,15 +43,7 @@ export function localEnvironment(directory) {
       };
     },
     async batch(statements) {
-      database.exec('BEGIN IMMEDIATE');
-      try {
-        const results = statements.map(statement => statement.run());
-        database.exec('COMMIT');
-        return results;
-      } catch (error) {
-        database.exec('ROLLBACK');
-        throw error;
-      }
+      return inTransaction(database, () => statements.map(statement => statement.run()));
     },
   };
   const path = key => join(directory, 'photos', key);

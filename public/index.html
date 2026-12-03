@@ -5,12 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#170e13">
   <meta name="description" content="Fai girare la slot e scopri a chi portare un regalo.">
-  <title>Secret Santa degli Amici</title>
+  <title>Secret Santa Slot</title>
   <link rel="icon" href="/favicon.svg?v=cappello-grande" type="image/svg+xml">
-  <link rel="stylesheet" href="/style.css?v=rulli-pronti">
-  <script type="module" src="/app.js?v=stop-silenzioso"></script>
+  <link rel="stylesheet" href="/style.css?v=riordino">
+  <script type="module" src="/app.js?v=riordino"></script>
 </head>
 <body>
+  <div class="bonus-atmosphere" aria-hidden="true"></div>
   <div id="startup" class="startup" hidden>
     <div class="startup-scene" aria-hidden="true">
       <div id="startup-upper" class="startup-belt startup-belt--upper"></div>
@@ -105,10 +106,23 @@
       <section id="arcade" class="arcade" aria-label="Slot del Secret Santa">
         <div class="cabinet" id="cabinet">
           <div class="cabinet-edge" aria-hidden="true"></div>
+          <div class="cabinet-snow" aria-hidden="true">
+            <div class="cabinet-flurries"></div>
+            <div class="cabinet-snowcap"></div>
+            <div id="snowman" class="snowman">
+              <span class="snowman-figure">
+                <i class="snowman-boot"></i><i class="snowman-boot"></i>
+                <i class="snowman-arm"></i><i class="snowman-arm"></i>
+                <i class="snowman-body"></i><i class="snowman-face"></i>
+                <i class="snowman-nose"></i><i class="snowman-scarf"></i><i class="snowman-hat"></i>
+              </span>
+            </div>
+          </div>
           <div class="cabinet-inset">
             <div class="marquee">
               <span class="marquee-star" aria-hidden="true">✦</span>
               <strong id="marquee-title">SLOT DEL<br>SECRET SANTA</strong>
+              <span class="marquee-bonus-label">BONUS</span>
               <span class="marquee-star" aria-hidden="true">✦</span>
             </div>
             <div class="reel-frame" id="reel-frame" hidden>

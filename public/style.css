@@ -16,6 +16,32 @@
 *, *::before, *::after { box-sizing: border-box }
 body { margin: 0; min-height: 100svh; display: flex; flex-direction: column; isolation: isolate; background: radial-gradient(ellipse at 50% 30%, #37182d, #170e15 73%) }
 [hidden] { display: none !important }
+.bonus-atmosphere {
+  position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; visibility: hidden; opacity: 0;
+  background:
+    radial-gradient(ellipse at 50% 42%, #7599b44a, transparent 62%),
+    radial-gradient(ellipse at 15% 6%, #50769796, transparent 58%),
+    radial-gradient(ellipse at 95% 68%, #373264, transparent 66%),
+    linear-gradient(155deg, #121c35, #151023 85%);
+  transition: opacity .65s ease-out, visibility 0s .65s;
+}
+.bonus-atmosphere::before, .bonus-atmosphere::after {
+  content: ''; position: absolute; inset: -174px 0 0;
+  background:
+    radial-gradient(circle at 21px 31px, #f8fcffde 0 1.5px, transparent 2.5px),
+    radial-gradient(circle at 77px 116px, #cbe8ffbe 0 1px, transparent 2px),
+    radial-gradient(circle at 147px 64px, #fff5ebe0 0 2px, transparent 3px),
+    radial-gradient(circle at 174px 143px, #def6ff9e 0 1px, transparent 2px);
+  background-size: 198px 174px; mask-image: radial-gradient(ellipse at center, #0003, #000 71%);
+  animation: bonus-snowfall 9s linear infinite paused;
+}
+.bonus-atmosphere::after { opacity: .46; inset-inline: -94px 0; animation-duration: 17s; animation-delay: -8s }
+body:has(#startup[hidden]):has(.game-layout:not([hidden]) .cabinet.bonus) .bonus-atmosphere {
+  opacity: 1; visibility: visible; transition-delay: 0s;
+}
+body:has(#startup[hidden]):has(.game-layout:not([hidden]) .cabinet.bonus) .bonus-atmosphere::before,
+body:has(#startup[hidden]):has(.game-layout:not([hidden]) .cabinet.bonus) .bonus-atmosphere::after { animation-play-state: running }
+@keyframes bonus-snowfall { to { translate: 0 174px } }
 .startup {
   position: fixed; inset: 0; z-index: 20; display: grid; place-items: center;
   isolation: isolate; overflow: hidden; padding: 18px;
@@ -208,10 +234,117 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
 .arcade { position: relative; width: 100%; max-width: 720px; margin-inline: auto; min-width: 0 }
 .cabinet { position: relative; z-index: 0; border: 2px solid #e4b575; border-radius: 96px 96px 30px 30px; padding: 12px; background: linear-gradient(148deg, #f8d69c, #794826 22%, #d2a462 47%, #744725 77%, #f6d590 98%); box-shadow: 0 0 0 3px #371b20, 0 24px 70px #080507cd, 0 0 50px #c46c3940 }
 .cabinet-edge { position: absolute; z-index: 2; inset: 5px; border-radius: 91px 91px 25px 25px; pointer-events: none; border: 2px dotted #ffe5a7; filter: drop-shadow(0 0 4px #f9ad58) }
+.cabinet-snow { position: absolute; z-index: 3; inset: 0; pointer-events: none }
+.cabinet-snowcap {
+  position: absolute; inset: -11px clamp(28px, 11%, 88px) auto; height: clamp(18px, 2.8vmin, 27px);
+  filter: drop-shadow(0 3px 2px #32213378);
+}
+.cabinet-snowcap::before,
+.cabinet-snowcap::after {
+  content: ''; position: absolute; inset-inline: 0; background-repeat: no-repeat;
+}
+.cabinet-snowcap::before {
+  inset-block: 0 19%;
+  background:
+    radial-gradient(ellipse at 29% 42%, #fffef7 15%, #f7f1e8 54%, transparent 69%) 0 65% / 25% 80% no-repeat,
+    radial-gradient(ellipse at 48% 45%, #fffefa 24%, #f2eae2 62%, transparent 71%) 21% 0 / 35% 100% no-repeat,
+    radial-gradient(ellipse at 50% 45%, #fffef7 24%, #f4ede7 60%, transparent 72%) 54% 36% / 37% 87% no-repeat,
+    radial-gradient(ellipse at 62% 47%, #fffdfa 21%, #f1e8e2 59%, transparent 69%) 99% 23% / 31% 89% no-repeat,
+    linear-gradient(#fffef6 28%, #eee4db 82%, #d2bdba) center bottom / 96% 48% no-repeat;
+  border-radius: 54% 46% 6px 6px / 68% 63% 45% 45%;
+}
+.cabinet-snowcap::after {
+  inset-block: 63% 0;
+  background:
+    radial-gradient(ellipse at 48% 0%, #fff8f1 0 57%, #e1cec7 64%, transparent 71%) 5% 0 / 17% 96% no-repeat,
+    radial-gradient(ellipse at 50% 0%, #f7eee7 0 57%, #e0cdc9 64%, transparent 71%) 30% 0 / 12% 77% no-repeat,
+    radial-gradient(ellipse at 47% 0%, #fff7ee 0 58%, #e0cdc8 65%, transparent 72%) 68% 0 / 22% 95% no-repeat,
+    radial-gradient(ellipse at 51% 0%, #f8eee7 0 57%, #ddc9c4 64%, transparent 72%) 96% 0 / 16% 73% no-repeat;
+}
+.cabinet-flurries {
+  position: absolute; inset: 0 12px auto; height: min(58%, 290px); overflow: hidden;
+  border-radius: 80px 80px 0 0; mask-image: linear-gradient(#000 12%, #0009 56%, transparent);
+}
+.cabinet-flurries::before, .cabinet-flurries::after {
+  content: ''; position: absolute; inset: 0;
+  background:
+    radial-gradient(circle at 18px 19px, #fff8dfc7 0 1px, transparent 2px),
+    radial-gradient(circle at 81px 66px, #fff5dba3 0 1px, transparent 2px),
+    radial-gradient(circle at 115px 106px, #fff9e7 0 1.5px, transparent 2.5px),
+    radial-gradient(circle at 50px 118px, #fff9e79c 0 1px, transparent 2px);
+  background-size: 154px 144px; animation: cabinet-snowfall 12s linear infinite;
+}
+.cabinet-flurries::after { opacity: .44; animation-duration: 19s; inset-inline: -56px 49px; animation-delay: -7s }
+@keyframes cabinet-snowfall { to { background-position: 0 144px } }
+.snowman {
+  position: absolute; bottom: calc(100% - 1px); left: var(--snowman-position, 18%);
+  width: clamp(40px, 7.4vmin, 62px); aspect-ratio: .94; transform: translateX(-50%);
+  transition: left var(--snowman-walk-time, .82s) cubic-bezier(.27,.65,.36,1); z-index: 1;
+}
+.snowman-figure { position: absolute; inset: 0; filter: drop-shadow(0 2px 3px #22111c80) }
+.snowman.faces-left .snowman-figure { transform: scaleX(-1) }
+.snowman-figure i { position: absolute; display: block }
+.snowman-body, .snowman-face {
+  background: radial-gradient(ellipse at 33% 24%, #fffef2 0 32%, #f5eede 58%, #d7bbc1 92%);
+  border: 1px solid #fff9e8; border-radius: 48% 48% 44% 44%;
+}
+.snowman-body { inset: 49% 16% 6%; z-index: 1 }
+.snowman-body::after {
+  content: ''; position: absolute; top: 28%; left: 49%; width: 9%; aspect-ratio: 1;
+  background: #593343; border-radius: 50%; box-shadow: 0 .45em #593343;
+}
+.snowman-face { inset: 23% 24% 39%; z-index: 2 }
+.snowman-face::before {
+  content: ''; position: absolute; top: 40%; left: 33%; width: 9%; aspect-ratio: 1;
+  background: #392938; border-radius: 50%; box-shadow: .48em .02em #392938;
+}
+.snowman-face::after {
+  content: ''; position: absolute; left: 32%; bottom: 17%; width: 39%; height: 20%;
+  border-bottom: 1px solid #875c63; border-radius: 50%;
+}
+.snowman-nose {
+  inset: 42% 16% 50% 57%; z-index: 3; background: #e9813d;
+  clip-path: polygon(0 7%, 100% 58%, 0 100%);
+}
+.snowman-scarf {
+  inset: 53% 19% 34% 21%; z-index: 3; border-radius: 8px;
+  background: linear-gradient(170deg, #ed6672, #9b2947 60%, #6f2040);
+}
+.snowman-scarf::after {
+  content: ''; position: absolute; inset: 52% auto auto 15%; width: 26%; height: 245%;
+  border-radius: 2px 2px 4px 4px; background: repeating-linear-gradient(#a92f4d 0 5px, #dd5664 5px 7px);
+  transform: rotate(15deg); transform-origin: top;
+}
+.snowman-hat {
+  inset: 7% 28% 72% 27%; z-index: 4; border-radius: 5px 5px 2px 2px; transform: rotate(-12deg);
+  background: linear-gradient(90deg, #263044, #524c58 36%, #252638);
+  border-bottom: 3px solid #b43e53;
+}
+.snowman-hat::after {
+  content: ''; position: absolute; inset: auto -17% -5px; height: 4px;
+  border-radius: 10px; background: #303044;
+}
+.snowman-arm { top: 63%; left: 3%; width: 23%; height: 3%; background: #77504d; transform: rotate(28deg) }
+.snowman-arm:nth-child(4) { left: auto; right: 3%; transform: rotate(-32deg) }
+.snowman-arm::after {
+  content: ''; position: absolute; inset: -3px auto auto 12%; width: 40%; height: 1px;
+  background: #77504d; transform: rotate(48deg);
+}
+.snowman-boot {
+  bottom: 1%; left: 27%; width: 23%; height: 8%; border-radius: 50% 55% 28% 35%;
+  background: #563246; transform-origin: 50% 0;
+}
+.snowman-boot:nth-child(2) { left: 54% }
+.snowman.walking .snowman-figure { animation: snowman-bob .21s ease-in-out infinite alternate }
+.snowman.walking .snowman-boot { animation: snowman-step .42s ease-in-out infinite alternate }
+.snowman.walking .snowman-boot:nth-child(2) { animation-direction: alternate-reverse }
+@keyframes snowman-bob { to { translate: 0 -3px; rotate: -4deg } }
+@keyframes snowman-step { from { transform: translateX(-3px) rotate(-17deg) } to { transform: translate(4px, -2px) rotate(18deg) } }
 .cabinet-inset { position: relative; overflow: hidden; border: 2px solid #260d1b; border-radius: 80px 80px 18px 18px; padding: 12px 25px 19px; background: radial-gradient(ellipse at 50% 0, #9b3046, #62172e 48%, #310f23 100%); box-shadow: inset 0 0 0 1px #e6a36790, inset 0 -12px 40px #180a13; transition: background .4s }
 .marquee { display: flex; gap: 17px; align-items: center; justify-content: center; text-align: center; position: relative; margin: 8px 1px 15px; padding: 17px 4px 13px; border: 1px solid #c39156ba; border-radius: 56px 56px 8px 8px; background: radial-gradient(ellipse at 50% 0%, #632039, #240f20 76%); box-shadow: inset 0 0 0 4px #2b112088, 0 3px 9px #2a0a19 }
 .marquee strong { display: block; color: #ffdfa3; text-shadow: 0 2px 0 #661f24, 0 0 16px #f8984e60; font: 700 clamp(1.7rem, 3.25vw, 3.06rem)/.93 var(--serif); letter-spacing: -.035em }
 .marquee-star { color: #eeb777; font-size: 1.34rem; text-shadow: 0 0 13px #fa9359 }
+.marquee-bonus-label { display: none }
 .meter { display: flex; justify-content: space-between; align-items: center; gap: 6px; color: #ffebbf; margin: 12px 2px 0; padding-top: 9px; border-top: 1px solid #e8b47b38; letter-spacing: .13em; font-size: .69rem; font-weight: 800 }
 .turns { white-space: nowrap; color: #ecc185; font-variant-numeric: tabular-nums }
 .reel-frame { position: relative; overflow: hidden; background: #1e0e1a; padding: 5px; border: 2px solid #d5a666; border-radius: 14px; box-shadow: 0 2px 0 #260d1b, 0 0 18px #3e101f, inset 0 0 0 1px #644525 }
@@ -390,8 +523,35 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
 @keyframes flash { 50% { box-shadow: inset 0 0 0 3px #ac3d53, inset 0 0 22px #ef9178a0 } }
 .cabinet.trigger .cabinet-edge, .cabinet.won .cabinet-edge { animation: glow .7s ease-in-out infinite alternate }
 @keyframes glow { to { filter: drop-shadow(0 0 10px #fdd06e); border-color: #fff3cc } }
-.cabinet.bonus .cabinet-inset { background: radial-gradient(ellipse at 50% 0,#50345d,#32203c 62%,#211427) }
-.cabinet.bonus .marquee { background: radial-gradient(ellipse at 50% 0,#5d345c,#251326 70%) }
+.cabinet.bonus::before {
+  content: ''; position: absolute; z-index: -1; inset: 0; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(145deg, #f8f6dd, #6e9dae 24%, #e1fbff 47%, #63768e 75%, #ffdf9a);
+  animation: bonus-lights-on .7s ease-out both;
+}
+.cabinet.bonus .cabinet-edge {
+  border-color: #eefeef; filter: drop-shadow(0 0 5px #9ae6ff);
+  box-shadow: 0 0 28px #87dbff47, inset 0 0 18px #f7e1b343;
+}
+.cabinet.bonus .cabinet-inset {
+  background: radial-gradient(ellipse at 50% 0, #3c526f, #252744 59%, #25172f);
+  box-shadow: inset 0 0 0 1px #b3dfea9e, inset 0 -12px 40px #131227;
+}
+.cabinet.bonus .marquee {
+  border-color: #a7ccd5c9; background: radial-gradient(ellipse at 50% 0, #3e5674, #1d203b 80%);
+}
+.cabinet.bonus .marquee strong { text-shadow: 0 2px #4c3b4e, 0 0 23px #d2eaff74 }
+.cabinet.bonus .marquee-star { color: #c4f4ff; text-shadow: 0 0 15px #8dedff }
+.cabinet.bonus .marquee-bonus-label {
+  display: block; position: absolute; z-index: 2; left: 50%; bottom: -1px; transform: translate(-50%, 50%);
+  padding: 2px .8em; border: 1px solid #fff3cc; border-radius: 100px;
+  background: linear-gradient(#fff4d2, #efc780); color: #20233a; box-shadow: 0 0 12px #fff3bf76;
+  font: 900 .58rem/1.1 var(--sans); letter-spacing: .22em; animation: bonus-lights-on .55s ease-out both;
+}
+.cabinet.bonus:not(.won) .reel-frame {
+  border-color: #c4e7e9; box-shadow: 0 0 18px #82d9f564, inset 0 0 0 1px #588297;
+}
+.cabinet.bonus .slot-tile:not(.matched) { background: linear-gradient(155deg, #eef5eb, #a5c1c9) }
+@keyframes bonus-lights-on { from { opacity: 0 } }
 .reel-frame.folding-rows { display: grid; align-content: center }
 .reel-frame.folding-rows:not(.unveiling-faces) #reels .slot-tile > .symbol { visibility: hidden }
 .cabinet.lighting-bonus #reels .slot-tile {
@@ -498,6 +658,11 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
   pointer-events: none; color: #ffd28b; filter: drop-shadow(0 1px 2px #3d102b);
 }
 .cabinet.running .spin-button { opacity: .88 }
+.cabinet.bonus .spin-button {
+  background: radial-gradient(circle at 39% 27%, #637d9e 0%, #354464 50%, #28203f 100%);
+  box-shadow: inset 0 0 0 3px #8baec1, inset 0 0 0 5px #e9f4f57a, 0 5px 0 #29233d, 0 0 20px #97cefa64;
+}
+.cabinet.bonus .spin-button::before { background: #28264188; border-color: #c0e0ec7a }
 .cabinet.trigger .play { animation: neon 1s ease-in-out infinite alternate }
 @keyframes neon { to { box-shadow: 0 4px 0 #8e4a2d, 0 0 25px #ffc47c9c; filter: brightness(1.14) } }
 .lever { position: absolute; z-index: -1; right: -37px; top: 38%; width: 46px; height: 120px; transform-origin: 0 90%; }
@@ -650,5 +815,7 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; scroll-behavior: auto !important; transition-duration: .01ms !important }
   .sync-bonus .reel-frame { animation: none }
+  .cabinet-flurries::before, .cabinet-flurries::after, .snowman.walking .snowman-figure, .snowman.walking .snowman-boot { animation: none }
+  .bonus-atmosphere::before, .bonus-atmosphere::after { animation: none }
   .startup.loading .startup-window .startup-strip, .startup-belt-strip, .startup.ready, .startup.ready .startup-reels, .shot-award, .award-glasses .shot-glass { animation: none }
 }

@@ -377,44 +377,50 @@ async function photo(request, env, id) {
   return new Response(object.body, { headers: { ...headers, 'content-type': type } });
 }
 
+function serveApi(request, env, url) {
+  const path = url.pathname;
+  requireThat(request.method === 'GET' || request.method === 'POST', 405, 'Metodo non supportato.');
+  if (request.method === 'POST') {
+    requireThat(request.headers.get('origin') === url.origin, 403, 'Origine della richiesta non valida.');
+  }
+  if (path === '/api/groups' && request.method === 'POST') return createGroup(request, env);
+  const code = url.searchParams.get('gruppo');
+  if (code !== null) requireThat(groupPattern.test(code), 400, 'Inserisci un codice valido di 10 caratteri.');
+  if (path === '/api/game/options' && request.method === 'GET') return playerOptions(request, env, code);
+  if (path === '/api/game/identify' && request.method === 'POST') return identify(request, env, code);
+  if (path === '/api/game/leave' && request.method === 'POST' && !code) return nameSession(request, { ok: true });
+  if (path === '/api/game' && request.method === 'GET') return game(request, env, undefined, code);
+  if (path === '/api/game/replay' && request.method === 'GET') return replayGame(request, env, code);
+  if (['/api/game/spin', '/api/game/enter', '/api/game/prepare'].includes(path) && request.method === 'POST') {
+    return game(request, env, path.split('/').pop(), code);
+  }
+  if (path === '/api/organizer' || path.startsWith('/api/organizer/')) {
+    return organizer(request, env, path.split('/').slice(3));
+  }
+  if (request.method === 'GET' && path.startsWith('/api/photos/')) return photo(request, env, path.slice(12));
+  throw new RequestError(404, 'Pagina non trovata.');
+}
+
+function serveAsset(request, path) {
+  requireThat(['GET', 'HEAD'].includes(request.method), 405, 'Metodo non supportato.');
+  if (path === '/demo') return new Response(null, { status: 302, headers: { ...headers, location: '/' } });
+  const page = ['/', '/crea', '/partecipa', '/gioca', '/organizzatore'].includes(path);
+  const file = page ? 'index.html' : path.slice(1);
+  const asset = Object.hasOwn(ASSETS, file) && ASSETS[file];
+  requireThat(asset, 404, 'Pagina non trovata.');
+  const type = file.split('.').pop();
+  const body = ['webp', 'woff2', 'mp3'].includes(type) ? Uint8Array.from(atob(asset), character => character.charCodeAt(0)) : asset;
+  const responseHeaders = { ...headers, 'content-type': types[type], 'cache-control': page ? 'no-store' : 'public,max-age=0,must-revalidate' };
+  if (type === 'mp3') return serveMusic(request, body, responseHeaders);
+  return new Response(request.method === 'HEAD' ? null : body, { headers: responseHeaders });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const path = url.pathname;
     try {
-      if (path.startsWith('/api/')) {
-        requireThat(request.method === 'GET' || request.method === 'POST', 405, 'Metodo non supportato.');
-        if (request.method === 'POST') {
-          requireThat(request.headers.get('origin') === url.origin, 403, 'Origine della richiesta non valida.');
-        }
-        if (path === '/api/groups' && request.method === 'POST') return await createGroup(request, env);
-        const code = url.searchParams.get('gruppo');
-        if (code !== null) requireThat(groupPattern.test(code), 400, 'Inserisci un codice valido di 10 caratteri.');
-        if (path === '/api/game/options' && request.method === 'GET') return await playerOptions(request, env, code);
-        if (path === '/api/game/identify' && request.method === 'POST') return await identify(request, env, code);
-        if (path === '/api/game/leave' && request.method === 'POST' && !code) return nameSession(request, { ok: true });
-        if (path === '/api/game' && request.method === 'GET') return await game(request, env, undefined, code);
-        if (path === '/api/game/replay' && request.method === 'GET') return await replayGame(request, env, code);
-        if (['/api/game/spin', '/api/game/enter', '/api/game/prepare'].includes(path) && request.method === 'POST') {
-          return await game(request, env, path.split('/').pop(), code);
-        }
-        if (path === '/api/organizer' || path.startsWith('/api/organizer/')) {
-          return await organizer(request, env, path.split('/').slice(3));
-        }
-        if (request.method === 'GET' && path.startsWith('/api/photos/')) return await photo(request, env, path.slice(12));
-        throw new RequestError(404, 'Pagina non trovata.');
-      }
-      requireThat(['GET', 'HEAD'].includes(request.method), 405, 'Metodo non supportato.');
-      if (path === '/demo') return new Response(null, { status: 302, headers: { ...headers, location: '/' } });
-      const page = ['/', '/crea', '/partecipa', '/gioca', '/organizzatore'].includes(path);
-      const file = page ? 'index.html' : path.slice(1);
-      const asset = Object.hasOwn(ASSETS, file) && ASSETS[file];
-      requireThat(asset, 404, 'Pagina non trovata.');
-      const type = file.split('.').pop();
-      const body = ['webp', 'woff2', 'mp3'].includes(type) ? Uint8Array.from(atob(asset), character => character.charCodeAt(0)) : asset;
-      const responseHeaders = { ...headers, 'content-type': types[type], 'cache-control': page ? 'no-store' : 'public,max-age=0,must-revalidate' };
-      if (type === 'mp3') return serveMusic(request, body, responseHeaders);
-      return new Response(request.method === 'HEAD' ? null : body, { headers: responseHeaders });
+      if (url.pathname.startsWith('/api/')) return await serveApi(request, env, url);
+      return serveAsset(request, url.pathname);
     } catch (error) {
       if (error instanceof RequestError) return json({ error: error.message }, error.status);
       if (error instanceof SyntaxError) return json({ error: 'Dati della richiesta non validi.' }, 400);

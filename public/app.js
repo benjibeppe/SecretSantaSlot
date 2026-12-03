@@ -1,12 +1,14 @@
+import { $, element, showFieldError } from './dom.js?v=riordino';
+import { setupGroupCreation } from './group-creation.js?v=riordino';
+import { startAdmin } from './organizer.js?v=riordino';
 import {
-  LIMIT, BONUS_SYMBOL, REELS, PAYOUT_LINES, symbols, normalizeName, randomInt, randomPlan, replaySpin, resultFor, reelGrid,
+  LIMIT, BONUS_SYMBOL, REELS, PAYOUT_LINES, symbols, randomInt, randomPlan, replaySpin, resultFor, reelGrid,
 } from './game.js?v=conteggio-nomi';
 import {
-  audioEnabled, unlockAudio, startSound, endSpinSound, stopSound, tickSound, bonusChime, bonusOpeningSound, winSound,
+  setAudioMuted, unlockAudio, startSound, endSpinSound, stopSound, tickSound, bonusChime, bonusOpeningSound, winSound,
   missSound, payoutSound, setMusicScene, bonusSuspenseSound, playSantaLaugh, slotEntrySound, playMusic,
-} from './audio.js?v=aura-glory';
+} from './audio.js?v=riordino';
 
-const $ = id => document.getElementById(id);
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const delay = ms => new Promise(resolve => setTimeout(resolve, motion.matches ? 0 : ms));
 const url = new URL(location.href);
@@ -22,21 +24,15 @@ const artwork = [
 ];
 const symbolMap = new Map(symbols.map(([id, name], index) => [id, { name, bounds: artwork[index] }]));
 
-function element(tag, classes, text) {
-  const node = document.createElement(tag);
-  if (classes) node.className = classes;
-  if (text) node.textContent = text;
-  return node;
-}
-
 async function api(path, { data, post = Boolean(data), player = true, signal, group = groupCode } = {}) {
   const headers = player ? playerHeaders() : {};
-  if (data && !(data instanceof FormData)) headers['Content-Type'] = 'application/json';
+  const isForm = data instanceof FormData;
+  if (data && !isForm) headers['Content-Type'] = 'application/json';
   const query = group && (path === 'game' || path.startsWith('game/')) ? '?gruppo=' + group : '';
   const response = await fetch('/api/' + path + query, {
     method: post ? 'POST' : 'GET',
     headers,
-    body: data instanceof FormData ? data : data ? JSON.stringify(data) : undefined,
+    body: isForm ? data : data ? JSON.stringify(data) : undefined,
     cache: 'no-store',
     signal,
   });
@@ -46,9 +42,11 @@ async function api(path, { data, post = Boolean(data), player = true, signal, gr
 }
 
 const mutedPreview = url.searchParams.get('anteprima-silenziosa') === '1';
-audioEnabled(!mutedPreview, !mutedPreview);
+setAudioMuted(mutedPreview);
 
 const cabinet = $('cabinet');
+const snowman = $('snowman');
+let snowmanPosition = 18;
 const playerPicker = $('player-picker');
 const playerChoicesPanel = $('player-choices-panel');
 const playerChoices = $('player-choices');
@@ -86,6 +84,35 @@ let playerOptions;
 let trial;
 let replay;
 let preparedSpin;
+
+function moveSnowman() {
+  if (motion.matches) return;
+  const leftEdge = 14;
+  const rightEdge = 86;
+  const minStep = 10;
+  const leftStops = Math.max(0, snowmanPosition - leftEdge - minStep + 1);
+  const rightStops = Math.max(0, rightEdge - snowmanPosition - minStep + 1);
+  const pick = randomInt(leftStops + rightStops);
+  const next = pick < leftStops ? leftEdge + pick : snowmanPosition + minStep + pick - leftStops;
+  const distance = Math.abs(next - snowmanPosition);
+  snowman.style.setProperty('--snowman-position', next + '%');
+  snowman.style.setProperty('--snowman-walk-time', (310 + distance * 8 + randomInt(210)) + 'ms');
+  snowman.classList.toggle('faces-left', next < snowmanPosition);
+  snowman.classList.add('walking');
+  snowmanPosition = next;
+}
+snowman.addEventListener('transitionend', event => {
+  if (event.target === snowman && event.propertyName === 'left') snowman.classList.remove('walking');
+});
+
+function cheerSnowman() {
+  if (motion.matches) return;
+  snowman.animate?.([
+    { translate: '0 0' },
+    { translate: '0 -7px' },
+    { translate: '0 0' },
+  ], { duration: 310, iterations: 2, easing: 'ease-out' });
+}
 
 function spinNumber(state) {
   return (state.phase === 'base' ? state.baseCount : state.bonusCount) + 1;
@@ -382,8 +409,7 @@ function render() {
   $('reel-frame').hidden = !active;
   $('meter').hidden = !active;
   $('shots').textContent = game.shots || 0;
-  $('turns').textContent = (bonus ? (game.bonusCount || 0) + ' / ' + LIMIT.bonus
-    : (game.baseCount || 0) + ' / ' + LIMIT.base) + ' GIRI';
+  updateTurns(bonus ? 'bonus' : 'base', (bonus ? game.bonusCount : game.baseCount) || 0);
   const reelPhase = bonus ? 'bonus' : 'base';
   const pool = bonus ? faces.map(face => face.id) : [...symbolMap.keys()];
   const display = last?.phase === reelPhase ? last : {
@@ -398,6 +424,10 @@ function render() {
   showPayout(reelPhase === 'base' && last?.phase === 'base' ? last.payouts || [] : []);
   if (phase === 'done') showReceipt();
   else $('receipt').hidden = true;
+}
+
+function updateTurns(phase, number) {
+  $('turns').textContent = number + ' / ' + LIMIT[phase] + ' GIRI';
 }
 
 function showPayout(lines, animate = false) {
@@ -572,10 +602,12 @@ async function spin() {
   play.disabled = false;
   const waitForReel = ms => quick ? Promise.resolve() : Promise.race([delay(ms), interrupted]);
   function lockSpinButton() {
+    if (!requestQuickStop) return;
     requestQuickStop = undefined;
     arrowRotation?.updatePlaybackRate(1);
     play.disabled = true;
     $('play-label').textContent = 'SPIN';
+    playSpinSound(endSpinSound);
   }
 
   try {
@@ -595,6 +627,7 @@ async function spin() {
     }
 
     cabinet.classList.add('running');
+    moveSnowman();
     showPayout([]);
     $('reels').querySelectorAll('.paid-tile').forEach(tile => tile.classList.remove('paid-tile'));
     if (!quick) {
@@ -645,12 +678,13 @@ async function spin() {
       await Promise.all(reels.map((_, index) => stopColumn(index, 150 * index)));
     }
     if (quick) for (const index of remaining) landColumn(index);
+    updateTurns(phase, number);
     lockSpinButton();
-    playSpinSound(endSpinSound);
 
     const response = await confirmation;
     if (response.error) throw response.error;
 
+    if (payouts.length || trigger || won) cheerSnowman();
     if (payouts.length) {
       showPayout(payouts, true);
       showShotAward(payouts.length);
@@ -687,7 +721,6 @@ async function spin() {
   } finally {
     lockSpinButton();
     rollers.forEach(roller => roller.stop());
-    playSpinSound(endSpinSound);
     cabinet.classList.remove('running', 'bonus-celebrating', 'bonus-suspense');
     $('bonus-burst').hidden = true;
     $('burst-sparks').replaceChildren();
@@ -1040,189 +1073,6 @@ function startupUrl(path, code = '', preview = mutedPreview) {
   return destination.href;
 }
 
-function showGroupError(id, message) {
-  const error = $(id);
-  error.textContent = message;
-  error.hidden = !message;
-}
-
-function setupGroupCreation() {
-  const names = $('group-names');
-  const count = $('group-participant-count');
-  const duplicateSummary = $('group-duplicate-summary');
-  const jump = $('group-first-duplicate');
-  const copyStatus = $('group-copy-status');
-  const fallback = $('group-copy-fallback');
-  let nextRowId = 0;
-  let toastTimer;
-  let copyAttempt = 0;
-
-  const participantLabel = size => size === 1 ? '1 partecipante' : size + ' partecipanti';
-
-  function reviewNames() {
-    const groups = new Map();
-    const rows = [...names.children].map((row, index) => {
-      const [number, field, remove, error] = row.children;
-      const position = index + 1;
-      number.textContent = position;
-      field.setAttribute('aria-label', 'Nome alla riga ' + position);
-      remove.setAttribute('aria-label', 'Rimuovi la riga ' + position);
-      const value = field.value.trim();
-      const key = normalizeName(value);
-      if (key) {
-        if (!groups.has(key)) groups.set(key, []);
-        groups.get(key).push(position);
-      }
-      return { field, error, position, value, key };
-    });
-    const repeated = [];
-    for (const { field, error, position, key } of rows) {
-      const matches = groups.get(key);
-      const duplicate = matches?.length > 1;
-      if (duplicate) {
-        repeated.push({ field, position });
-        const others = matches.slice(0, 4).filter(other => other !== position).slice(0, 3);
-        const extra = matches.length - 1 - others.length;
-        const where = others.join(', ') + (extra ? '…' : '');
-        error.textContent = others.length === 1 ? 'Nome ripetuto alla riga ' + where : 'Nome ripetuto alle righe ' + where;
-        field.setAttribute('aria-invalid', 'true');
-      } else {
-        error.textContent = '';
-        field.removeAttribute('aria-invalid');
-      }
-      error.hidden = !duplicate;
-    }
-    const total = participantLabel(groups.size);
-    if (count.textContent !== total) count.textContent = total;
-    duplicateSummary.hidden = !repeated.length;
-    if (repeated.length) {
-      $('group-duplicate-count').textContent = 'Correggi i nomi ripetuti in ' + repeated.length + ' righe.';
-      jump.textContent = 'Vai alla riga ' + repeated[0].position;
-    }
-    return { names: rows.filter(row => row.key).map(row => row.value), firstDuplicate: repeated[0]?.field };
-  }
-
-  function focusDuplicate(field) {
-    field.focus({ preventScroll: true });
-    field.scrollIntoView({ block: 'center' });
-  }
-  async function copyInvitation(button, textId) {
-    const attempt = ++copyAttempt;
-    const value = $(textId).textContent;
-    let copied = false;
-    fallback.hidden = true;
-    try {
-      await navigator.clipboard.writeText(value);
-      copied = true;
-    } catch {
-      if (attempt !== copyAttempt || $('startup-create').hidden) return;
-      fallback.value = value;
-      fallback.hidden = false;
-      fallback.classList.add('clipboard-buffer');
-      fallback.focus({ preventScroll: true });
-      fallback.select();
-      try { copied = document.execCommand('copy'); } catch { /* Leave the value selected for manual copy. */ }
-      fallback.classList.remove('clipboard-buffer');
-      if (copied) {
-        fallback.hidden = true;
-        button.focus({ preventScroll: true });
-      }
-    }
-    if (attempt !== copyAttempt || $('startup-create').hidden) return;
-    clearTimeout(toastTimer);
-    copyStatus.textContent = copied ? 'Copiato' : 'Copia il testo selezionato';
-    toastTimer = setTimeout(() => { copyStatus.textContent = ''; }, 2300);
-  }
-  function addName() {
-    const row = element('div', 'group-name-row');
-    const number = element('span', 'group-row-number');
-    number.setAttribute('aria-hidden', 'true');
-    const field = element('input');
-    field.name = 'name';
-    field.maxLength = 60;
-    field.autocomplete = 'off';
-    field.placeholder = 'Nome';
-    const remove = element('button', 'group-remove', '×');
-    remove.type = 'button';
-    const error = element('p', 'group-name-error');
-    error.id = 'group-row-error-' + (++nextRowId);
-    error.hidden = true;
-    field.setAttribute('aria-describedby', error.id);
-    remove.addEventListener('click', () => {
-      const next = row.nextElementSibling || row.previousElementSibling;
-      row.remove();
-      reviewNames();
-      showGroupError('group-create-error', '');
-      (next?.querySelector('input') || $('add-group-name')).focus();
-    });
-    row.append(number, field, remove, error);
-    names.append(row);
-    return field;
-  }
-  function reset() {
-    names.replaceChildren();
-    addName();
-    addName();
-    reviewNames();
-    $('create-group').hidden = false;
-    $('group-created').hidden = true;
-    showGroupError('group-create-error', '');
-    copyAttempt++;
-    clearTimeout(toastTimer);
-    copyStatus.textContent = '';
-    fallback.hidden = true;
-  }
-  reset();
-  $('add-group-name').addEventListener('click', () => {
-    const field = addName();
-    reviewNames();
-    field.focus();
-  });
-  $('create-group').addEventListener('input', () => {
-    reviewNames();
-    showGroupError('group-create-error', '');
-  });
-  jump.addEventListener('click', () => {
-    const { firstDuplicate } = reviewNames();
-    if (firstDuplicate) focusDuplicate(firstDuplicate);
-  });
-  $('create-group').addEventListener('submit', async event => {
-    event.preventDefault();
-    const submit = $('group-create-submit');
-    if (submit.disabled) return;
-    const { names: participantNames, firstDuplicate } = reviewNames();
-    if (firstDuplicate) {
-      focusDuplicate(firstDuplicate);
-      return;
-    }
-    if (participantNames.length < 2) {
-      showGroupError('group-create-error', 'Aggiungi almeno due partecipanti.');
-      return;
-    }
-    submit.disabled = true;
-    showGroupError('group-create-error', '');
-    try {
-      const { code } = await api('groups', { data: { names: participantNames }, player: false });
-      $('group-created-count').textContent = participantLabel(participantNames.length);
-      $('group-invite-code').textContent = code;
-      $('group-invite-link').textContent = startupUrl('/partecipa', code, false);
-      $('enter-created-group').href = startupUrl('/partecipa', code);
-      $('create-group').hidden = true;
-      $('group-created').hidden = false;
-      $('copy-group-code').focus();
-    } catch (error) {
-      showGroupError('group-create-error', error.message || 'Impossibile creare la lista. Riprova.');
-    } finally {
-      submit.disabled = false;
-    }
-  });
-  for (const kind of ['code', 'link']) {
-    const button = $('copy-group-' + kind);
-    button.addEventListener('click', () => copyInvitation(button, 'group-invite-' + kind));
-  }
-  return reset;
-}
-
 let namesRequest;
 function refreshGroupNames() {
   const code = groupCode;
@@ -1314,7 +1164,7 @@ function openSlot() {
   const header = document.querySelector('.top');
   const field = $('group-join-code');
   const joinSubmit = $('group-join-submit');
-  const resetCreation = setupGroupCreation();
+  const resetCreation = setupGroupCreation({ api, inviteUrl: (code, preview) => startupUrl('/partecipa', code, preview) });
   let navigation;
   let validating;
   mountStartupReels();
@@ -1322,7 +1172,7 @@ function openSlot() {
   $('open-join').href = startupUrl('/partecipa');
 
   function codeError(message) {
-    showGroupError('group-join-error', message);
+    showFieldError('group-join-error', message);
     if (message) field.setAttribute('aria-invalid', 'true');
     else field.removeAttribute('aria-invalid');
   }
@@ -1433,147 +1283,7 @@ function openSlot() {
   if (!mutedPreview) void playMusic();
 }
 
-function formField(caption, type, name, value = '') {
-  const label = element('label', '', caption);
-  const input = element('input');
-  input.type = type;
-  input.name = name;
-  if (type === 'file') input.accept = 'image/jpeg,image/png,image/webp,image/avif';
-  else {
-    input.value = value;
-    input.maxLength = 60;
-    input.required = true;
-  }
-  label.append(input);
-  return label;
-}
-
-async function participantData(form) {
-  const data = new FormData(form);
-  const photo = data.get('photo');
-  if (!(photo instanceof File) || !photo.size) return data;
-  if (photo.size > 20 * 1024 * 1024) throw new Error('Scegli una foto da massimo 20 MB.');
-  let source;
-  try {
-    source = await createImageBitmap(photo);
-    const scale = Math.min(1, 480 / Math.max(source.width, source.height));
-    const canvas = element('canvas');
-    canvas.width = Math.max(1, Math.round(source.width * scale));
-    canvas.height = Math.max(1, Math.round(source.height * scale));
-    canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
-    const resized = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', .86));
-    if (resized?.size) data.set('photo', resized, 'ritratto.' + (resized.type.split('/')[1] || 'webp'));
-  } catch {
-    // The server can accept the original image when the browser can't resize it.
-  } finally { source?.close(); }
-  return data;
-}
-
-let adminBusy = false;
-async function adminUpdate(path, data, message) {
-  if (adminBusy) return false;
-  adminBusy = true;
-  $('admin-panel').setAttribute('aria-busy', 'true');
-  $('admin-message').textContent = 'Salvataggio…';
-  try {
-    const body = data instanceof HTMLFormElement ? await participantData(data) : data;
-    const updated = await api('organizer/' + path, { data: body, post: true, player: false });
-    showAdmin(updated, message);
-    return true;
-  } catch (error) {
-    $('admin-message').textContent = error.message;
-    return false;
-  } finally {
-    adminBusy = false;
-    $('admin-panel').removeAttribute('aria-busy');
-  }
-}
-
-function participantRow(person, opened) {
-  const row = element('div', 'participant');
-  const header = element('div', 'participant-header');
-  if (person.photo) {
-    const image = element('img');
-    image.src = person.photo;
-    image.alt = '';
-    image.loading = 'lazy';
-    header.append(image);
-  }
-  header.append(element('strong', '', person.name));
-  header.append(element('span', '', opened
-    ? person.completed ? 'Completato' : 'Da giocare'
-    : person.photo ? 'Foto pronta' : 'Foto mancante'));
-  row.append(header);
-  if (!opened) {
-    const edit = element('details');
-    edit.append(element('summary', '', 'Modifica'));
-    const form = element('form', 'admin-form');
-    const saveButton = element('button', 'button secondary', 'Salva');
-    const remove = element('button', 'button secondary', 'Rimuovi');
-    remove.type = 'button';
-    form.append(formField('Nome', 'text', 'name', person.name), formField('Sostituisci foto', 'file', 'photo'), saveButton, remove);
-    form.addEventListener('submit', event => {
-      event.preventDefault();
-      void adminUpdate('participant/' + person.id, form, 'Partecipante aggiornato.');
-    });
-    remove.addEventListener('click', () => {
-      if (confirm('Rimuovere ' + person.name + ' dalla lista?')) {
-        void adminUpdate('remove/' + person.id, null, 'Partecipante rimosso.');
-      }
-    });
-    edit.append(form);
-    row.append(edit);
-  }
-  return row;
-}
-
-function showAdmin(data, message) {
-  const { participants, opened, budget, date } = data;
-  $('admin-panel').hidden = false;
-  $('admin-message').textContent = [message, opened ? 'Estrazione aperta.' : 'Lista in preparazione.'].filter(Boolean).join(' ');
-  const list = $('participant-list');
-  list.replaceChildren(...participants.map(person => participantRow(person, opened)));
-  if (!participants.length) list.append(element('p', '', 'La lista è ancora vuota.'));
-  $('settings').elements.budget.value = budget;
-  $('settings').elements.date.value = date;
-  $('add-participant').hidden = opened;
-  $('open-draw').hidden = opened;
-  $('open-draw').disabled = participants.length < 2 || participants.some(person => !person.photo);
-}
-
-async function startAdmin() {
-  $('game-layout').hidden = true;
-  $('admin').hidden = false;
-  $('copy-shared-link').addEventListener('click', async () => {
-    const link = new URL('/gioca', location.origin).href;
-    try {
-      await navigator.clipboard.writeText(link);
-      $('admin-message').textContent = 'Link comune copiato.';
-    } catch { window.prompt('Copia il link comune', link); }
-  });
-  $('add-participant').addEventListener('submit', async event => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    if (await adminUpdate('participant', form, 'Partecipante aggiunto.')) form.reset();
-  });
-  $('settings').addEventListener('submit', event => {
-    event.preventDefault();
-    void adminUpdate('settings', Object.fromEntries(new FormData(event.currentTarget)), 'Scontrino aggiornato.');
-  });
-  $('open-draw').addEventListener('click', () => {
-    if (confirm('Aprire l’estrazione? Da questo momento la lista dei partecipanti sarà bloccata.')) {
-      void adminUpdate('open', null, 'Sorteggio completato.');
-    }
-  });
-  try {
-    showAdmin(await api('organizer', { player: false }));
-  } catch (error) {
-    $('admin-message').textContent = error.message;
-    $('admin-signin').hidden = error.status !== 401;
-  }
-}
-
 if (url.pathname === '/organizzatore') {
   document.querySelector('.top').hidden = false;
-  void startAdmin();
+  void startAdmin(api);
 } else openSlot();
