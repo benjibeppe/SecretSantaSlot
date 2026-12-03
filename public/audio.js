@@ -2,6 +2,8 @@ let context;
 let effectsBus;
 let texture;
 let rolling;
+let santaLaughLoad;
+let santaLaughBuffer;
 const tracks = { base: '/ritmo-del-pratello.mp3', bonus: '/turbo-santa.mp3' };
 let music;
 let musicTrack;
@@ -40,6 +42,17 @@ export function unlockAudio() {
   if (soundEnabled) {
     try {
       if (!context) initialize();
+      if (context && !santaLaughLoad) {
+        // SantaClaus_HoHoHo by Bollenator (CC0), https://freesound.org/s/325180/
+        santaLaughLoad = fetch('/babbo-natale-oh-oh-oh.mp3?v=merry')
+          .then(response => {
+            if (!response.ok) throw new Error('Audio del Bonus non disponibile.');
+            return response.arrayBuffer();
+          })
+          .then(bytes => context.decodeAudioData(bytes))
+          .then(buffer => { santaLaughBuffer = buffer; })
+          .catch(() => { santaLaughLoad = undefined; });
+      }
       if (context && context.state !== 'running') void context.resume().catch(() => {});
     } catch { /* The slot stays playable without effects. */ }
   }
@@ -271,6 +284,26 @@ export function bonusOpeningSound(beats) {
     tone(notes[column] * 2, time, .22, .066);
     noise(time, .075, .13, 1750, .9);
   });
+}
+
+export function slotEntrySound() {
+  duck(.46);
+  tone(152, 0, .13, .14, 'triangle', 82);
+  noise(.045, .34, .071, 1530, .75);
+  [523.25, 659.25, 783.99].forEach((note, index) => {
+    const time = .16 + index * .085;
+    tone(note, time, .34, .12);
+    tone(note * 2.01, time, .22, .038);
+  });
+}
+
+export function playSantaLaugh() {
+  if (!soundEnabled || context?.state !== 'running' || !santaLaughBuffer) return;
+  duck(santaLaughBuffer.duration);
+  const voice = context.createBufferSource();
+  voice.buffer = santaLaughBuffer;
+  voice.connect(effectsBus);
+  voice.start();
 }
 
 export function winSound() {

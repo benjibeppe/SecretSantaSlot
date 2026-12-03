@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#170e13">
   <meta name="description" content="Fai girare la slot e scopri a chi portare un regalo.">
   <title>Secret Santa degli Amici</title>
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/style.css?v=avvia">
-  <script type="module" src="/app.js?v=avvio-breve"></script>
+  <link rel="icon" href="/favicon.svg?v=cappello-grande" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css?v=avviso-nome">
+  <script type="module" src="/app.js?v=avviso-nome"></script>
 </head>
 <body>
   <div id="startup" class="startup" hidden>
@@ -50,7 +50,7 @@
           <div class="cabinet-inset">
             <div class="marquee">
               <span class="marquee-star" aria-hidden="true">✦</span>
-              <strong id="marquee-title">SECRET SANTA</strong>
+              <strong id="marquee-title">SLOT DEL<br>SECRET SANTA</strong>
               <span class="marquee-star" aria-hidden="true">✦</span>
             </div>
             <div class="reel-frame" id="reel-frame" hidden>
@@ -64,20 +64,23 @@
             </div>
             <div class="deck">
               <div class="status" id="status" role="status">Apertura della slot…</div>
-              <form id="identify" class="identify" hidden>
+              <form id="identify" class="identify" novalidate hidden>
                 <label for="player-name">Chi sei?</label>
-                <select id="player-name" name="name" required>
+                <select id="player-name" name="name" aria-describedby="player-name-error" required>
                   <option value="">Scegli il tuo nome</option>
                 </select>
+                <p id="player-name-error" class="identify-error" hidden>Scegli il tuo nome per iniziare a giocare.</p>
                 <button class="play" id="identify-submit" type="submit">INIZIA A GIOCARE</button>
               </form>
-              <button id="play" class="play" type="button" hidden>
-                <span class="play-icon" aria-hidden="true">▶</span>
-                <svg class="spin-arrows" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M13 44A37 37 0 0 1 82 32m-3-15 5 17-17-2M87 56A37 37 0 0 1 18 68m3 15-5-17 17 2"/>
-                </svg>
-                <span id="play-label">SPIN</span>
-              </button>
+              <div class="play-area">
+                <button id="play" class="play" type="button" hidden>
+                  <span class="play-icon" aria-hidden="true">▶</span>
+                  <svg class="spin-arrows" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M13 44A37 37 0 0 1 82 32m-3-15 5 17-17-2M87 56A37 37 0 0 1 18 68m3 15-5-17 17 2"/>
+                  </svg>
+                  <span id="play-label">SPIN</span>
+                </button>
+              </div>
               <button type="button" id="change-player" class="change-player" hidden></button>
             </div>
             <div class="meter" id="meter" hidden>

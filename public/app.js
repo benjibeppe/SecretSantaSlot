@@ -3,8 +3,8 @@ import {
 } from './game.js?v=menu';
 import {
   audioEnabled, unlockAudio, startSound, endSpinSound, stopSound, tickSound, bonusChime, bonusOpeningSound, winSound,
-  missSound, payoutSound, setMusicScene, bonusSuspenseSound,
-} from './audio.js?v=puah';
+  missSound, payoutSound, setMusicScene, bonusSuspenseSound, playSantaLaugh, slotEntrySound,
+} from './audio.js?v=accensione-slot';
 
 const $ = id => document.getElementById(id);
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -47,6 +47,7 @@ const mutedPreview = url.searchParams.get('anteprima-silenziosa') === '1';
 audioEnabled(!mutedPreview, !mutedPreview);
 
 const cabinet = $('cabinet');
+cabinet.classList.toggle('sync-bonus', typeof globalThis.CSS?.registerProperty === 'function');
 const play = $('play');
 const reels = Array.from({ length: REELS }, () => {
   const reel = element('div', 'reel');
@@ -58,6 +59,7 @@ const reels = Array.from({ length: REELS }, () => {
 const initial = ['birra', 'tortellino', BONUS_SYMBOL];
 const photoLoads = new Map();
 let busy = false;
+let requestQuickStop;
 let game = { phase: 'loading', faces: [] };
 let playerOptions;
 let trial;
@@ -249,7 +251,7 @@ function render() {
   $('reels').setAttribute('aria-label', bonus ? 'Una riga di tre simboli' : 'Tre rulli di tre simboli');
   const title = $('marquee-title');
   if (bonus) title.replaceChildren('CERCA IL TUO', element('br'), 'SECRET SANTA');
-  else title.textContent = 'SECRET SANTA';
+  else title.replaceChildren('SLOT DEL', element('br'), 'SECRET SANTA');
   $('status').textContent = status;
   $('identify').hidden = phase !== 'identify';
   $('identify-submit').disabled = busy;
@@ -417,6 +419,8 @@ function rollReel({ reel, track }, pool, phase, index) {
     },
     stop() {
       cancelAnimationFrame(frame);
+      brake?.resolve();
+      brake = undefined;
       track.style.removeProperty('transform');
       track.removeAttribute('aria-hidden');
       reel.classList.remove('spinning', 'hesitating');
@@ -436,6 +440,27 @@ async function spin() {
   $('status').textContent = 'I rulli stanno girando…';
   startSound();
   const rollers = motion.matches ? [] : reels.map((column, index) => rollReel(column, pool, phase, index));
+  let quick = false;
+  const interrupted = new Promise(resolve => {
+    if (!rollers.length) return;
+    requestQuickStop = () => {
+      if (quick) return;
+      quick = true;
+      play.disabled = true;
+      $('status').textContent = 'Stop rapido…';
+      resolve();
+    };
+  });
+  if (rollers.length) {
+    $('play-label').textContent = 'STOP';
+    play.disabled = false;
+  }
+  const waitForReel = ms => quick ? Promise.resolve() : Promise.race([delay(ms), interrupted]);
+  function lockSpinButton() {
+    requestQuickStop = undefined;
+    play.disabled = true;
+    $('play-label').textContent = 'SPIN';
+  }
 
   try {
     const response = trial ? trialSpin(phase, number) : await api('game/spin', { data: { phase, number } });
@@ -445,33 +470,36 @@ async function spin() {
     const payouts = response.result.payouts || [];
     const trigger = phase === 'base' && board.every(column => column.includes(BONUS_SYMBOL));
     const won = phase === 'bonus' && response.result.cells.every(cell => cell === response.result.cells[0]);
-    await delay(Math.max(0, 420 - (performance.now() - startedAt)));
+    await waitForReel(Math.max(0, 420 - (performance.now() - startedAt)));
 
     async function stopColumn(index, pause) {
-      await delay(pause);
+      await waitForReel(pause);
       const column = reels[index];
       const roller = rollers[index];
       if (roller) {
-        await roller.settle(board[index]);
+        if (!quick) await Promise.race([roller.settle(board[index]), interrupted]);
         roller.stop();
       }
       setReel(column, board[index], phase);
       stopSound(index);
     }
 
-    if (twoSantas || twoFaces) {
+    if (!quick && (twoSantas || twoFaces)) {
       await Promise.all([stopColumn(0, 0), stopColumn(1, 150)]);
-      $('status').textContent = twoSantas ? 'Due Babbi Natale… ne manca uno!' : 'Due facce uguali…';
-      if (twoSantas) {
-        cabinet.classList.add('bonus-suspense');
-        bonusSuspenseSound();
+      if (!quick) {
+        $('status').textContent = twoSantas ? 'Due Babbi Natale… ne manca uno!' : 'Due facce uguali…';
+        if (twoSantas) {
+          cabinet.classList.add('bonus-suspense');
+          bonusSuspenseSound();
+        }
+        rollers[2]?.slow();
       }
-      rollers[2]?.slow();
       await stopColumn(2, twoSantas ? 730 : 300);
       cabinet.classList.remove('bonus-suspense');
     } else {
       await Promise.all(reels.map((_, index) => stopColumn(index, 150 * index)));
     }
+    lockSpinButton();
     endSpinSound();
 
     if (payouts.length) {
@@ -501,6 +529,7 @@ async function spin() {
     game = response.state;
     if (game.phase === 'trigger') preloadFaces();
   } finally {
+    lockSpinButton();
     rollers.forEach(roller => roller.stop());
     endSpinSound();
     cabinet.classList.remove('running', 'bonus-celebrating', 'bonus-suspense');
@@ -534,10 +563,7 @@ async function enter() {
     santa.style.left = (rect.left + rect.width / 2 - bounds.left - frame.clientLeft) + 'px';
     santa.style.width = rect.width + 'px';
     santa.style.height = rect.height + 'px';
-    const copy = winner.cloneNode(true);
-    santa.append(copy);
-    const pulseTime = winner.querySelector('.santa').getAnimations()[0]?.currentTime;
-    if (typeof pulseTime === 'number') copy.querySelector('.santa').style.animationDelay = -pulseTime + 'ms';
+    santa.append(winner.cloneNode(true));
     return { santa, rect, offset: rect.top + rect.height / 2 - centerY, beat: beats[column] };
   });
   curtain.replaceChildren(...santas.map(({ santa }) => santa));
@@ -558,6 +584,7 @@ async function enter() {
     game = next;
     render();
     frame.classList.add('unveiling-faces');
+    playSantaLaugh();
     const height = frame.getBoundingClientRect().height;
     const portraits = reels.map(({ track }) => {
       const tile = track.firstElementChild;
@@ -614,28 +641,97 @@ async function gameAction(work, message = '') {
   }
 }
 
-play.addEventListener('click', () => gameAction(async () => {
-  await Promise.race([unlockAudio(), new Promise(resolve => setTimeout(resolve, 85))]);
-  if (game.phase === 'failed') await prepareSlot();
-  else if (game.phase === 'waiting') await loadGame();
-  else if (game.phase === 'trigger') await enter();
-  else await spin();
-}));
+play.addEventListener('click', () => {
+  if (requestQuickStop) {
+    requestQuickStop();
+    return;
+  }
+  void gameAction(async () => {
+    void unlockAudio();
+    if (game.phase === 'failed') await prepareSlot();
+    else if (game.phase === 'waiting') await loadGame();
+    else if (game.phase === 'trigger') await enter();
+    else await spin();
+  });
+});
 
 document.addEventListener('keydown', event => {
   if (event.key !== ' ' || event.defaultPrevented || event.isComposing ||
       event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
       !play.classList.contains('spin-button') || !$('startup').hidden) return;
-  if (event.target instanceof Element &&
-      event.target.closest('button, input, select, textarea, a[href], summary, [contenteditable], [role="button"]')) return;
+  const control = event.target instanceof Element &&
+    event.target.closest('button, input, select, textarea, a[href], summary, [contenteditable], [role="button"]');
+  if (control && control !== play) return;
   event.preventDefault();
   if (!event.repeat && !play.disabled) play.click();
+});
+
+async function revealSlotAfterIdentify() {
+  if (motion.matches || !cabinet.animate || !['base', 'trigger', 'bonus'].includes(game.phase)) return;
+
+  const inset = cabinet.querySelector('.cabinet-inset');
+  const form = $('identify');
+  const start = inset.getBoundingClientRect();
+  const formBounds = form.getBoundingClientRect();
+  const outgoing = form.cloneNode(true);
+  outgoing.inert = true;
+  outgoing.setAttribute('aria-hidden', 'true');
+  outgoing.removeAttribute('id');
+  outgoing.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
+  outgoing.querySelector('select').value = $('player-name').value;
+  outgoing.classList.add('slot-entry-form');
+  outgoing.style.top = (formBounds.top - start.top - inset.clientTop) + 'px';
+  outgoing.style.left = (formBounds.left - start.left - inset.clientLeft) + 'px';
+  outgoing.style.width = formBounds.width + 'px';
+  render();
+
+  const endHeight = inset.getBoundingClientRect().height;
+  const easing = 'cubic-bezier(.38,.02,.22,1)';
+  inset.append(outgoing);
+  cabinet.classList.add('joining-slot');
+  try {
+    slotEntrySound();
+    const opening = inset.animate([
+      { height: start.height + 'px' },
+      { height: endHeight + 'px' },
+    ], { duration: 700, easing, fill: 'backwards' });
+    outgoing.animate([
+      { opacity: 1, transform: 'translateY(0)' },
+      { opacity: 0, transform: 'translateY(-14px)' },
+    ], { duration: 250, easing: 'ease-out', fill: 'forwards' });
+    $('reel-frame').animate([
+      { opacity: 0, clipPath: 'inset(0 0 92% 0 round 14px)' },
+      { opacity: 1, clipPath: 'inset(0 0 64% 0 round 14px)', offset: .36 },
+      { opacity: 1, clipPath: 'inset(0 round 14px)' },
+    ], { delay: 75, duration: 550, easing, fill: 'backwards' });
+    for (const control of [cabinet.querySelector('.deck'), $('meter')]) {
+      control.animate([
+        { opacity: 0, transform: 'translateY(9px)' },
+        { opacity: 1, transform: 'translateY(0)' },
+      ], { delay: 320, duration: 340, easing, fill: 'backwards' });
+    }
+    await opening.finished;
+  } finally {
+    cabinet.classList.remove('joining-slot');
+    outgoing.remove();
+  }
+}
+
+$('player-name').addEventListener('change', event => {
+  event.currentTarget.removeAttribute('aria-invalid');
+  $('player-name-error').hidden = true;
 });
 
 $('identify').addEventListener('submit', event => {
   event.preventDefault();
   const field = $('player-name');
   const name = field.value;
+  if (!name) {
+    $('player-name-error').hidden = false;
+    field.setAttribute('aria-invalid', 'true');
+    field.focus({ preventScroll: true });
+    return;
+  }
   void gameAction(async () => {
     void unlockAudio();
     if (playerOptions?.testing && playerOptions.names.includes(name)) beginTrial(name);
@@ -644,9 +740,10 @@ $('identify').addEventListener('submit', event => {
       invite = '';
       history.replaceState(null, '', '/');
     }
-    field.value = '';
     if (['trigger', 'bonus', 'done'].includes(game.phase)) preloadFaces();
-  }, 'Controllo il nome…');
+    await revealSlotAfterIdentify();
+    field.value = '';
+  });
 });
 
 $('change-player').addEventListener('click', () => gameAction(async () => {
