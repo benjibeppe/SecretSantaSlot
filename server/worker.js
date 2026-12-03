@@ -1,4 +1,4 @@
-import { assignment, randomPlan, resultFor } from '../public/game.js';
+import { assignment, normalizeName, randomInt, randomPlan, resultFor } from '../public/game.js';
 
 const headers = {
   'cache-control': 'no-store',
@@ -48,31 +48,37 @@ const sql = (env, query, ...args) => env.DB.prepare(query).bind(...args);
 const selectEvent = env => sql(env, 'SELECT * FROM event WHERE id = 1').first();
 const tokenPattern = /^[a-f0-9]{64}$/;
 const playerCookie = 'secret_santa_player';
+const groupAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const groupPattern = /^[A-HJ-NP-Z2-9]{10}$/;
+const openedGroup = { opened: 1, budget: '', exchange_date: '' };
 const testNames = ['Giulia', 'Matteo', 'Chiara', 'Lorenzo', 'Sofia'];
-const normalizeName = name => name.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase('it-IT');
 function token() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 }
-function playerKey(request) {
-  const bearer = request.headers.get('authorization')?.replace(/^Bearer /, '');
+const sessionCookie = code => code ? playerCookie + '_' + code : playerCookie;
+function playerKey(request, code) {
+  const bearer = !code && request.headers.get('authorization')?.replace(/^Bearer /, '');
   if (bearer) return bearer;
+  const cookieName = sessionCookie(code) + '=';
   const cookie = (request.headers.get('cookie') || '').split(';')
-    .map(entry => entry.trim()).find(entry => entry.startsWith(playerCookie + '='));
-  return cookie?.slice(playerCookie.length + 1);
+    .map(entry => entry.trim()).find(entry => entry.startsWith(cookieName));
+  return cookie?.slice(cookieName.length);
 }
-async function playerFor(request, env) {
-  const key = playerKey(request);
+async function playerFor(request, env, code) {
+  const key = playerKey(request, code);
   requireThat(tokenPattern.test(key || ''), 401, 'Inserisci il tuo nome per giocare.');
-  const player = await sql(env, 'SELECT * FROM participants WHERE invite_key = ?', key).first();
+  const player = code
+    ? await sql(env, 'SELECT * FROM participants WHERE group_code=? AND claim_key=?', code, key).first()
+    : await sql(env, 'SELECT * FROM participants WHERE group_code IS NULL AND invite_key=?', key).first();
   requireThat(player, 401, 'Inserisci il tuo nome per giocare.');
   return player;
 }
-function nameSession(request, body, key = '') {
+function nameSession(request, body, key = '', code) {
   const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
-  const expiry = key ? '' : '; Max-Age=0';
+  const expiry = key ? (code ? '; Max-Age=31536000' : '') : '; Max-Age=0';
   return Response.json(body, {
-    headers: { ...headers, 'set-cookie': playerCookie + '=' + key + '; Path=/; HttpOnly; SameSite=Lax' + secure + expiry },
+    headers: { ...headers, 'set-cookie': sessionCookie(code) + '=' + key + '; Path=/; HttpOnly; SameSite=Lax' + secure + expiry },
   });
 }
 function requireOrganizer(request, env) {
@@ -86,7 +92,7 @@ async function state(env, player, event) {
   const info = { name: player.name, phase: event.opened ? player.phase : 'waiting' };
   if (!event.opened) return info;
   const [{ results }, { shots }] = await Promise.all([
-    sql(env, 'SELECT id, name FROM participants ORDER BY name, id').all(),
+    sql(env, 'SELECT id, name FROM participants WHERE group_code IS ? ORDER BY name, id', player.group_code).all(),
     sql(env, `SELECT COALESCE(SUM(json_array_length(result,'$.payouts')), 0) AS shots
       FROM spin_results WHERE participant_id=? AND phase='base' AND number<=?`,
       player.id, player.base_count).first(),
@@ -97,20 +103,60 @@ async function state(env, player, event) {
     bonusCount: player.bonus_count,
     shots,
     last: player.last_result ? JSON.parse(player.last_result) : null,
-    faces: results.map(({ id, name }) => ({ id, name, photo: photoUrl(id) })),
+    faces: results.map(({ id, name }, index) => player.group_code
+      ? { id, name, initials: Array.from(name)[0].toLocaleUpperCase('it-IT'), hue: (index * 137 + 340) % 360 }
+      : { id, name, photo: photoUrl(id) }),
     receipt: player.phase === 'done'
       ? { id: player.recipient_id, budget: event.budget, date: event.exchange_date }
       : null,
   };
 }
 
-async function identify(request, env) {
+async function createGroup(request, env) {
+  const data = await request.json();
+  requireThat(Array.isArray(data?.names) && data.names.length >= 2, 400, 'Aggiungi almeno due partecipanti.');
+  requireThat(data.names.every(name => typeof name === 'string' && name.trim() && name.length <= 60),
+    400, 'Ogni nome deve avere da 1 a 60 caratteri.');
+  const names = data.names.map(name => name.trim().replace(/\s+/gu, ' '));
+  requireThat(new Set(names.map(normalizeName)).size === names.length,
+    409, 'Ogni partecipante deve avere un nome diverso. Cambia i nomi ripetuti.');
+  const ids = names.map(() => crypto.randomUUID());
+  const recipients = assignment(ids);
+  const players = names.map((name, i) => ({
+    id: ids[i], name, key: normalizeName(name), invite: token(), recipient: recipients[i], ...randomPlan(),
+  }));
+  const code = Array.from({ length: 10 }, () => groupAlphabet[randomInt(groupAlphabet.length)]).join('');
+  await env.DB.batch([
+    sql(env, 'INSERT INTO secret_santa_groups (code) VALUES (?)', code),
+    sql(env, `INSERT INTO participants
+      (id,name,nickname_key,invite_key,recipient_id,trigger_at,win_at,group_code)
+      SELECT value->>'$.id',value->>'$.name',value->>'$.key',value->>'$.invite',
+        value->>'$.recipient',value->>'$.triggerAt',value->>'$.winAt',? FROM json_each(?)`,
+      code, JSON.stringify(players)),
+  ]);
+  return json({ code }, 201);
+}
+
+async function identify(request, env, code) {
   const { name } = await request.json();
   requireThat(typeof name === 'string' && name.trim().length > 0 && name.length <= 60,
     400, 'Scrivi il tuo nome come compare nella lista.');
+  if (code) {
+    const key = playerKey(request, code);
+    requireThat(tokenPattern.test(key || ''), 401, 'Riapri il gruppo con il suo codice.');
+    const nameKey = normalizeName(name);
+    const claimed = await sql(env, `UPDATE participants SET claim_key=?
+      WHERE group_code=? AND nickname_key=? AND claim_key IS NULL
+      AND NOT EXISTS (SELECT 1 FROM participants WHERE group_code=? AND claim_key=?)
+      RETURNING *`, key, code, nameKey, code, key).first();
+    const player = claimed || await sql(env, 'SELECT * FROM participants WHERE group_code=? AND claim_key=?', code, key).first();
+    requireThat(player && player.nickname_key === nameKey, 409,
+      'Questo nome non è più disponibile. Scegline uno dalla lista aggiornata.');
+    return json(await state(env, player, openedGroup));
+  }
   const event = await selectEvent(env);
   requireThat(event.opened, 409, 'L’estrazione non è ancora aperta.');
-  const { results } = await sql(env, 'SELECT * FROM participants').all();
+  const { results } = await sql(env, 'SELECT * FROM participants WHERE group_code IS NULL').all();
   const normalized = normalizeName(name);
   const players = results.filter(player => normalizeName(player.name) === normalized);
   requireThat(players.length === 1, 404, 'Nome non trovato. Usa il nome esatto della lista.');
@@ -118,16 +164,41 @@ async function identify(request, env) {
   return nameSession(request, await state(env, player, event), player.invite_key);
 }
 
-async function playerOptions(env) {
+async function playerOptions(request, env, code) {
+  if (code) {
+    requireThat(await sql(env, 'SELECT code FROM secret_santa_groups WHERE code=?', code).first(),
+      404, 'Codice non trovato. Controlla il codice e riprova.');
+    const { results } = await sql(env, 'SELECT name FROM participants WHERE group_code=? AND claim_key IS NULL ORDER BY name COLLATE NOCASE', code).all();
+    const options = { testing: false, names: results.map(row => row.name) };
+    return tokenPattern.test(playerKey(request, code) || '') ? json(options) : nameSession(request, options, token(), code);
+  }
   const event = await selectEvent(env);
   if (!event.opened) return json({ testing: true, names: testNames });
-  const { results } = await sql(env, 'SELECT name FROM participants ORDER BY name COLLATE NOCASE').all();
+  const { results } = await sql(env, 'SELECT name FROM participants WHERE group_code IS NULL ORDER BY name COLLATE NOCASE').all();
   return json({ testing: false, names: results.map(row => row.name) });
 }
 
-async function game(request, env, action) {
-  let player = await playerFor(request, env);
-  const event = await selectEvent(env);
+async function prepareSpinResult(env, player, phase, number, counter) {
+  const stored = () => sql(env, 'SELECT result FROM spin_results WHERE participant_id=? AND phase=? AND number=?',
+    player.id, phase, number).first();
+  const existing = await stored();
+  if (existing) return existing.result;
+  const faces = phase === 'bonus'
+    ? (await sql(env, 'SELECT id FROM participants WHERE group_code IS ?', player.group_code).all()).results
+    : [];
+  const plan = { triggerAt: player.trigger_at, winAt: player.win_at };
+  const result = resultFor(phase, number, plan, faces, player.recipient_id);
+  const prepared = await sql(env, `INSERT OR IGNORE INTO spin_results (participant_id, phase, number, result)
+    SELECT id, ?, ?, ? FROM participants WHERE id=? AND phase=? AND ${counter}=?
+    RETURNING result`, phase, number, JSON.stringify(result), player.id, phase, number - 1).first();
+  const original = prepared || await stored();
+  requireThat(original, 409, 'La partita è avanzata. Aggiorno i rulli.');
+  return original.result;
+}
+
+async function game(request, env, action, code) {
+  let player = await playerFor(request, env, code);
+  const event = code ? openedGroup : await selectEvent(env);
   if (!action) return json(await state(env, player, event));
   requireThat(event.opened, 409, 'L’estrazione non è ancora aperta.');
   if (action === 'enter') {
@@ -141,36 +212,47 @@ async function game(request, env, action) {
   requireThat((phase === 'base' || phase === 'bonus') && Number.isInteger(number) && number > 0,
     400, 'Giro non valido.');
   const counter = phase === 'base' ? 'base_count' : 'bonus_count';
-  const stored = () => sql(env, 'SELECT result FROM spin_results WHERE participant_id=? AND phase=? AND number=?',
-    player.id, phase, number).first();
-  let original = await stored();
-  if (!original) {
-    requireThat(player.phase === phase && number === player[counter] + 1,
-      409, 'La partita è avanzata. Aggiorno i rulli.');
-    const { results: faces } = await sql(env, 'SELECT id FROM participants').all();
-    const plan = { triggerAt: player.trigger_at, winAt: player.win_at };
-    const next = phase === 'base' && number === plan.triggerAt ? 'trigger'
-      : phase === 'bonus' && number === plan.winAt ? 'done' : phase;
-    const result = resultFor(phase, number, plan, faces, player.recipient_id);
-    await env.DB.batch([
-      sql(env, `UPDATE participants SET phase=?, ${counter}=?, last_result=?
-        WHERE id=? AND phase=? AND ${counter}=?`,
-        next, number, JSON.stringify(result), player.id, phase, number - 1),
-      sql(env, `INSERT OR IGNORE INTO spin_results (participant_id, phase, number, result)
-        SELECT id, ?, ?, last_result FROM participants WHERE id=? AND ${counter}=? AND changes()=1`,
-        phase, number, player.id, number),
-    ]);
-    original = await stored();
-    requireThat(original, 409, 'La partita è avanzata. Aggiorno i rulli.');
+  const nextSpin = player.phase === phase && number === player[counter] + 1;
+  if (action === 'prepare') {
+    requireThat(nextSpin, 409, 'La partita è avanzata. Aggiorno i rulli.');
+    return json({ result: JSON.parse(await prepareSpinResult(env, player, phase, number, counter)) });
   }
-  player = await sql(env, 'SELECT * FROM participants WHERE id=?', player.id).first();
-  return json({ state: await state(env, player, event), result: JSON.parse(original.result) });
+  if (nextSpin) {
+    const result = await prepareSpinResult(env, player, phase, number, counter);
+    const next = phase === 'base' && number === player.trigger_at ? 'trigger'
+      : phase === 'bonus' && number === player.win_at ? 'done' : phase;
+    await sql(env, `UPDATE participants SET phase=?, ${counter}=?, last_result=?
+      WHERE id=? AND phase=? AND ${counter}=?`, next, number, result, player.id, phase, number - 1).run();
+  }
+  player = await sql(env, `SELECT p.*, s.result AS spin_result FROM spin_results AS s
+    JOIN participants AS p ON p.id=s.participant_id
+    WHERE s.participant_id=? AND s.phase=? AND s.number<=p.${counter} AND s.number=?`, player.id, phase, number).first();
+  requireThat(player, 409, 'La partita è avanzata. Aggiorno i rulli.');
+  return json({ state: await state(env, player, event), result: JSON.parse(player.spin_result) });
+}
+
+async function replayGame(request, env, code) {
+  const player = await playerFor(request, env, code);
+  const event = code ? openedGroup : await selectEvent(env);
+  requireThat(event.opened && player.phase === 'done', 409, 'Completa la partita per rigiocarla.');
+  const [final, { results }] = await Promise.all([
+    state(env, player, event),
+    sql(env, 'SELECT phase, number, result FROM spin_results WHERE participant_id=? ORDER BY phase, number', player.id).all(),
+  ]);
+  const rounds = { base: [], bonus: [] };
+  for (const { phase, number, result } of results) {
+    requireThat(number === rounds[phase].length + 1, 409, 'La registrazione della partita è incompleta.');
+    rounds[phase].push(JSON.parse(result));
+  }
+  requireThat(rounds.base.length === final.baseCount && rounds.bonus.length === final.bonusCount,
+    409, 'La registrazione della partita è incompleta.');
+  return json({ ...rounds, final });
 }
 
 async function organizerState(env) {
   const event = await selectEvent(env);
   const { results } = await sql(env,
-    'SELECT id, name, invite_key, photo_key, phase FROM participants ORDER BY name COLLATE NOCASE, id').all();
+    'SELECT id, name, invite_key, photo_key, phase FROM participants WHERE group_code IS NULL ORDER BY name COLLATE NOCASE, id').all();
   return {
     opened: Boolean(event.opened), budget: event.budget, date: event.exchange_date,
     participants: results.map(row => ({
@@ -183,7 +265,7 @@ async function organizerState(env) {
 async function openDraw(env) {
   const event = await selectEvent(env);
   if (event.opened) return;
-  const { results } = await sql(env, 'SELECT id, name, photo_key FROM participants ORDER BY id').all();
+  const { results } = await sql(env, 'SELECT id, name, photo_key FROM participants WHERE group_code IS NULL ORDER BY id').all();
   requireThat(results.length >= 2 && results.every(row => row.photo_key), 400,
     'Servono almeno due partecipanti, ciascuno con una foto.');
   requireThat(new Set(results.map(row => normalizeName(row.name))).size === results.length,
@@ -218,7 +300,7 @@ async function upload(env, file, id) {
 async function changeParticipant(request, env, action, id) {
   const event = await selectEvent(env);
   requireThat(!event.opened, 409, 'La lista è bloccata. L’estrazione è già aperta.');
-  const existing = id && await sql(env, 'SELECT * FROM participants WHERE id=?', id).first();
+  const existing = id && await sql(env, 'SELECT * FROM participants WHERE id=? AND group_code IS NULL', id).first();
   requireThat(!id || existing, 404, 'Partecipante non trovato.');
 
   let statement;
@@ -229,7 +311,7 @@ async function changeParticipant(request, env, action, id) {
     const form = await request.formData();
     const name = String(form.get('name') || '').trim();
     requireThat(name.length >= 1 && name.length <= 60, 400, 'Inserisci un nome da 1 a 60 caratteri.');
-    const { results } = await sql(env, 'SELECT id, name FROM participants').all();
+    const { results } = await sql(env, 'SELECT id, name FROM participants WHERE group_code IS NULL').all();
     requireThat(!results.some(row => row.id !== id && normalizeName(row.name) === normalizeName(name)),
       409, 'Questo nome è già nella lista. Aggiungi un cognome o un soprannome.');
     const photo = form.get('photo');
@@ -240,7 +322,7 @@ async function changeParticipant(request, env, action, id) {
           WHERE id=? AND (SELECT opened FROM event WHERE id=1)=0 AND photo_key IS ?`,
         name, newPhoto || null, id, existing.photo_key)
       : sql(env, `INSERT INTO participants (id, name, invite_key, photo_key)
-          SELECT ?,?,?,? WHERE (SELECT opened FROM event WHERE id=1)=0 AND (SELECT count(*) FROM participants)<60`,
+          SELECT ?,?,?,? WHERE (SELECT opened FROM event WHERE id=1)=0 AND (SELECT count(*) FROM participants WHERE group_code IS NULL)<60`,
         participantId, name, token(), newPhoto || null);
   }
 
@@ -305,12 +387,16 @@ export default {
         if (request.method === 'POST') {
           requireThat(request.headers.get('origin') === url.origin, 403, 'Origine della richiesta non valida.');
         }
-        if (path === '/api/game/options' && request.method === 'GET') return await playerOptions(env);
-        if (path === '/api/game/identify' && request.method === 'POST') return await identify(request, env);
-        if (path === '/api/game/leave' && request.method === 'POST') return nameSession(request, { ok: true });
-        if (path === '/api/game' && request.method === 'GET') return await game(request, env);
-        if (['/api/game/spin', '/api/game/enter'].includes(path) && request.method === 'POST') {
-          return await game(request, env, path.split('/').pop());
+        if (path === '/api/groups' && request.method === 'POST') return await createGroup(request, env);
+        const code = url.searchParams.get('gruppo');
+        if (code !== null) requireThat(groupPattern.test(code), 400, 'Inserisci un codice valido di 10 caratteri.');
+        if (path === '/api/game/options' && request.method === 'GET') return await playerOptions(request, env, code);
+        if (path === '/api/game/identify' && request.method === 'POST') return await identify(request, env, code);
+        if (path === '/api/game/leave' && request.method === 'POST' && !code) return nameSession(request, { ok: true });
+        if (path === '/api/game' && request.method === 'GET') return await game(request, env, undefined, code);
+        if (path === '/api/game/replay' && request.method === 'GET') return await replayGame(request, env, code);
+        if (['/api/game/spin', '/api/game/enter', '/api/game/prepare'].includes(path) && request.method === 'POST') {
+          return await game(request, env, path.split('/').pop(), code);
         }
         if (path === '/api/organizer' || path.startsWith('/api/organizer/')) {
           return await organizer(request, env, path.split('/').slice(3));
@@ -320,7 +406,7 @@ export default {
       }
       requireThat(['GET', 'HEAD'].includes(request.method), 405, 'Metodo non supportato.');
       if (path === '/demo') return new Response(null, { status: 302, headers: { ...headers, location: '/' } });
-      const page = ['/', '/gioca', '/organizzatore'].includes(path);
+      const page = ['/', '/crea', '/partecipa', '/gioca', '/organizzatore'].includes(path);
       const file = page ? 'index.html' : path.slice(1);
       const asset = Object.hasOwn(ASSETS, file) && ASSETS[file];
       requireThat(asset, 404, 'Pagina non trovata.');

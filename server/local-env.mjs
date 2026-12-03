@@ -9,6 +9,17 @@ export function localEnvironment(directory) {
   database.exec('PRAGMA foreign_keys = ON');
   const existing = database.prepare("SELECT name FROM sqlite_master WHERE name='event'").get();
   if (!existing) database.exec(readFileSync(new URL('../drizzle/0000_secret_santa.sql', import.meta.url), 'utf8'));
+  const groups = database.prepare("SELECT name FROM sqlite_master WHERE name='secret_santa_groups'").get();
+  if (!groups) {
+    database.exec('BEGIN IMMEDIATE');
+    try {
+      database.exec(readFileSync(new URL('../drizzle/0001_group_codes.sql', import.meta.url), 'utf8'));
+      database.exec('COMMIT');
+    } catch (error) {
+      database.exec('ROLLBACK');
+      throw error;
+    }
+  }
 
   const memory = new Map();
   const DB = {

@@ -7,8 +7,8 @@
   <meta name="description" content="Fai girare la slot e scopri a chi portare un regalo.">
   <title>Secret Santa degli Amici</title>
   <link rel="icon" href="/favicon.svg?v=cappello-grande" type="image/svg+xml">
-  <link rel="stylesheet" href="/style.css?v=griglia-illuminata">
-  <script type="module" src="/app.js?v=griglia-illuminata"></script>
+  <link rel="stylesheet" href="/style.css?v=rulli-pronti">
+  <script type="module" src="/app.js?v=stop-silenzioso"></script>
 </head>
 <body>
   <div id="startup" class="startup" hidden>
@@ -17,13 +17,17 @@
       <div id="startup-lower" class="startup-belt startup-belt--lower"></div>
     </div>
     <div class="startup-stage">
-      <div class="startup-marquee">
+      <div class="startup-marquee" id="startup-marquee">
         <h2>Secret Santa <em>degli Amici</em></h2>
         <div class="startup-crest" aria-hidden="true">✦</div>
         <div class="startup-reels" id="startup-reels"></div>
       </div>
-      <div class="startup-console">
-        <button id="startup-go" class="startup-go" type="button">AVVIA</button>
+      <div class="startup-console" id="startup-console" hidden>
+        <nav id="startup-home" class="startup-actions" aria-label="Secret Santa" hidden>
+          <a id="open-create" class="startup-go" href="/crea">CREA UN SECRET SANTA</a>
+          <a id="open-join" class="startup-go startup-secondary" href="/partecipa">HAI GIÀ UN CODICE?</a>
+        </nav>
+        <button id="startup-go" class="startup-go" type="button" hidden>AVVIA</button>
         <div id="startup-loading" hidden>
           <div class="startup-copy"><span>Caricamento della slot</span><strong id="startup-percent" aria-hidden="true">0%</strong></div>
           <div class="startup-progress" id="startup-progress" role="progressbar" aria-label="Caricamento della slot" aria-valuenow="0">
@@ -31,6 +35,60 @@
           </div>
         </div>
       </div>
+      <section id="startup-create" class="group-panel" aria-labelledby="create-title" hidden>
+        <h2 id="create-title" tabindex="-1">Crea un Secret Santa</h2>
+        <form id="create-group" class="group-form" novalidate>
+          <p>Inserisci un nome diverso per ogni partecipante.</p>
+          <output id="group-participant-count" class="group-list-count" role="status">0 partecipanti</output>
+          <div id="group-names" class="group-names"></div>
+          <button id="add-group-name" class="group-add" type="button">+ Aggiungi nome</button>
+          <div id="group-duplicate-summary" class="group-duplicate-summary" hidden>
+            <p id="group-duplicate-count" class="group-error"></p>
+            <button type="button" id="group-first-duplicate" class="group-duplicate-jump"></button>
+          </div>
+          <p id="group-create-error" class="group-error" role="status" hidden></p>
+          <button id="group-create-submit" class="startup-go" type="submit">CREA LA LISTA</button>
+        </form>
+        <div id="group-created" class="group-form" hidden>
+          <output id="group-created-count" class="group-list-count"></output>
+          <p>Condividi il link o il codice con i tuoi amici.</p>
+          <label for="copy-group-code">Codice del gruppo</label>
+          <button id="copy-group-code" class="group-copy-field" type="button" aria-label="Copia il codice del gruppo" aria-describedby="group-invite-code">
+            <span id="group-invite-code" class="group-code"></span>
+            <svg class="group-copy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="8" y="2.5" width="8" height="4" rx="1"/>
+              <path d="M8 4.5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-13a2 2 0 0 0-2-2h-2M8 11h8m-8 4h6"/>
+            </svg>
+          </button>
+          <label for="copy-group-link">Link d’invito</label>
+          <button id="copy-group-link" class="group-copy-field" type="button" aria-label="Copia il link d’invito" aria-describedby="group-invite-link">
+            <span id="group-invite-link"></span>
+            <svg class="group-copy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="8" y="2.5" width="8" height="4" rx="1"/>
+              <path d="M8 4.5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-13a2 2 0 0 0-2-2h-2M8 11h8m-8 4h6"/>
+            </svg>
+          </button>
+          <input id="group-copy-fallback" class="group-copy-fallback" type="text" aria-label="Testo da copiare" readonly hidden>
+          <p id="group-copy-status" class="group-copy-toast" role="status" aria-atomic="true"></p>
+          <a id="enter-created-group" class="startup-go startup-secondary" href="/partecipa">PARTECIPA</a>
+        </div>
+        <div class="menu-footer">
+          <button type="button" class="menu-link">Menu</button>
+        </div>
+      </section>
+      <section id="startup-join" class="group-panel" aria-labelledby="join-title" hidden>
+        <h2 id="join-title" tabindex="-1">Hai già un codice?</h2>
+        <form id="join-group" class="group-form" novalidate>
+          <label for="group-join-code">Codice del Secret Santa</label>
+          <input id="group-join-code" name="codice" type="text" placeholder="Inserisci il codice"
+            autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="group-join-error">
+          <p id="group-join-error" class="group-error" role="status" hidden></p>
+          <button id="group-join-submit" class="startup-go" type="submit">AVVIA</button>
+        </form>
+        <div class="menu-footer">
+          <button type="button" class="menu-link">Menu</button>
+        </div>
+      </section>
     </div>
   </div>
   <div id="bonus-burst" class="bonus-burst" aria-hidden="true" hidden>
@@ -39,11 +97,11 @@
     <div class="burst-sparks" id="burst-sparks"></div>
     <div class="burst-title"><span>✦</span><strong>BONUS!</strong><span>✦</span></div>
   </div>
-  <header class="top">
+  <header class="top" hidden>
     <h1 class="dedication">NON C’È PIÙ GRANDE REGALO DELL’AMICIZIA</h1>
   </header>
   <main id="main">
-    <div id="game-layout" class="game-layout">
+    <div id="game-layout" class="game-layout" hidden>
       <section id="arcade" class="arcade" aria-label="Slot del Secret Santa">
         <div class="cabinet" id="cabinet">
           <div class="cabinet-edge" aria-hidden="true"></div>
@@ -65,10 +123,18 @@
             <div class="deck">
               <div class="status" id="status" role="status">Apertura della slot…</div>
               <form id="identify" class="identify" novalidate hidden>
-                <label for="player-name">Chi sei?</label>
-                <select id="player-name" name="name" aria-describedby="player-name-error" required>
-                  <option value="">Scegli il tuo nome</option>
-                </select>
+                <label id="player-name-label" for="player-picker">Chi sei?</label>
+                <input id="player-name" name="name" type="hidden">
+                <div id="player-picker-wrap" class="player-picker-wrap">
+                  <button type="button" id="player-picker" class="player-picker"
+                    aria-labelledby="player-name-label player-picker-label" aria-describedby="player-name-error"
+                    aria-haspopup="listbox" aria-controls="player-choices" aria-expanded="false">
+                    <span id="player-picker-label">Scegli il tuo nome</span>
+                  </button>
+                  <div id="player-choices-panel" class="player-choices-panel" hidden>
+                    <div id="player-choices" class="player-choices" role="listbox" aria-labelledby="player-name-label"></div>
+                  </div>
+                </div>
                 <p id="player-name-error" class="identify-error" hidden>Scegli il tuo nome per iniziare a giocare.</p>
                 <button class="play" id="identify-submit" type="submit">INIZIA A GIOCARE</button>
               </form>
@@ -80,6 +146,7 @@
                   </svg>
                   <span id="play-label">SPIN</span>
                 </button>
+                <button id="replay-play" class="play" type="button" hidden>RIGIOCA</button>
               </div>
               <button type="button" id="change-player" class="change-player" hidden></button>
             </div>
@@ -89,6 +156,9 @@
             </div>
           </div>
           <div class="lever" aria-hidden="true"><span></span></div>
+        </div>
+        <div class="menu-footer">
+          <button type="button" id="return-to-menu" class="menu-link">Menu</button>
         </div>
       </section>
       <div id="confetti" class="confetti" aria-hidden="true"></div>

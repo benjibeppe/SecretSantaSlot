@@ -1,4 +1,5 @@
 export const LIMIT = { base: 20, bonus: 10 };
+export const normalizeName = name => name.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase('it-IT');
 // Keep the stored symbol id so existing spins retain their result.
 export const BONUS_SYMBOL = 'campanello';
 export const REELS = 3;
@@ -71,6 +72,26 @@ export const randomPlan = () => ({
   triggerAt: 1 + randomInt(LIMIT.base),
   winAt: 1 + randomInt(LIMIT.bonus),
 });
+
+export function replaySpin(game, replay) {
+  const { phase } = game;
+  const counter = phase === 'base' ? 'baseCount' : 'bonusCount';
+  const number = game[counter] + 1;
+  const results = replay[phase];
+  const result = results[number - 1];
+  if (!result) throw new Error('Non trovo questo giro nella partita registrata.');
+  const last = number === results.length;
+  return {
+    result,
+    state: last && phase === 'bonus' ? replay.final : {
+      ...game,
+      phase: last ? 'trigger' : phase,
+      [counter]: number,
+      shots: game.shots + (result.payouts?.length || 0),
+      last: result,
+    },
+  };
+}
 
 export function resultFor(phase, number, plan, faces, recipientId) {
   const base = phase === 'base';

@@ -1,6 +1,6 @@
 import {
-  LIMIT, BONUS_SYMBOL, REELS, PAYOUT_LINES, symbols, randomInt, randomPlan, resultFor, reelGrid,
-} from './game.js?v=menu';
+  LIMIT, BONUS_SYMBOL, REELS, PAYOUT_LINES, symbols, normalizeName, randomInt, randomPlan, replaySpin, resultFor, reelGrid,
+} from './game.js?v=conteggio-nomi';
 import {
   audioEnabled, unlockAudio, startSound, endSpinSound, stopSound, tickSound, bonusChime, bonusOpeningSound, winSound,
   missSound, payoutSound, setMusicScene, bonusSuspenseSound, playSantaLaugh, slotEntrySound, playMusic,
@@ -11,6 +11,7 @@ const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const delay = ms => new Promise(resolve => setTimeout(resolve, motion.matches ? 0 : ms));
 const url = new URL(location.href);
 let invite = url.pathname === '/gioca' ? url.hash.slice(1) : '';
+let groupCode = '';
 const playerHeaders = () => invite ? { Authorization: 'Bearer ' + invite } : {};
 // Tight artwork bounds in the 1200 × 800 sprite, including the optional details.
 const artwork = [
@@ -28,10 +29,11 @@ function element(tag, classes, text) {
   return node;
 }
 
-async function api(path, { data, post = Boolean(data), player = true, signal } = {}) {
+async function api(path, { data, post = Boolean(data), player = true, signal, group = groupCode } = {}) {
   const headers = player ? playerHeaders() : {};
   if (data && !(data instanceof FormData)) headers['Content-Type'] = 'application/json';
-  const response = await fetch('/api/' + path, {
+  const query = group && (path === 'game' || path.startsWith('game/')) ? '?gruppo=' + group : '';
+  const response = await fetch('/api/' + path + query, {
     method: post ? 'POST' : 'GET',
     headers,
     body: data instanceof FormData ? data : data ? JSON.stringify(data) : undefined,
@@ -47,8 +49,12 @@ const mutedPreview = url.searchParams.get('anteprima-silenziosa') === '1';
 audioEnabled(!mutedPreview, !mutedPreview);
 
 const cabinet = $('cabinet');
+const playerPicker = $('player-picker');
+const playerChoicesPanel = $('player-choices-panel');
+const playerChoices = $('player-choices');
 cabinet.classList.toggle('sync-bonus', typeof globalThis.CSS?.registerProperty === 'function');
 const play = $('play');
+const replayPlay = $('replay-play');
 const idleArrowPeriod = 5500;
 const arrowRotation = play.querySelector('.spin-arrows').animate?.([
   { transform: 'rotate(0turn)' },
@@ -73,22 +79,48 @@ const reels = Array.from({ length: REELS }, () => {
 const initial = ['birra', 'tortellino', BONUS_SYMBOL];
 const photoLoads = new Map();
 let busy = false;
+let actionDone;
 let requestQuickStop;
 let game = { phase: 'loading', faces: [] };
 let playerOptions;
 let trial;
+let replay;
+let preparedSpin;
+
+function spinNumber(state) {
+  return (state.phase === 'base' ? state.baseCount : state.bonusCount) + 1;
+}
+
+function warmSpin(state) {
+  if (trial || replay || !['base', 'bonus'].includes(state.phase)) return;
+  if (preparedSpin?.state === state) return preparedSpin;
+  const preparation = { state, pending: true };
+  preparedSpin = preparation;
+  void api('game/prepare', {
+    data: { phase: state.phase, number: spinNumber(state) }, signal: AbortSignal.timeout?.(8000),
+  }).then(({ result }) => {
+    preparation.result = result;
+  }).catch(() => {
+    // SPIN can retry the same turn through the usual endpoint.
+  }).finally(() => {
+    preparation.pending = false;
+    if (preparedSpin === preparation && game === state && !busy) play.disabled = false;
+  });
+  return preparation;
+}
 
 function beginTrial(name) {
   const identities = playerOptions.names.map((label, index) => ({
     id: 'tester-' + index, name: label, initials: label[0], hue: [340, 221, 155, 27, 269][index],
   }));
   const faces = identities.filter(face => face.name !== name);
-  trial = { plan: randomPlan(), recipient: faces[randomInt(faces.length)].id, faces };
+  trial = { plan: randomPlan(), recipient: faces[randomInt(faces.length)].id, faces, rounds: { base: [], bonus: [] } };
   game = { phase: 'base', name, baseCount: 0, bonusCount: 0, shots: 0, faces };
 }
 
 function trialSpin(phase, number) {
   const result = resultFor(phase, number, trial.plan, trial.faces, trial.recipient);
+  trial.rounds[phase][number - 1] = result;
   const completed = phase === 'bonus' && number === trial.plan.winAt;
   const triggered = phase === 'base' && number === trial.plan.triggerAt;
   return {
@@ -105,16 +137,72 @@ function trialSpin(phase, number) {
 }
 
 function updatePlayerOptions(options) {
+  const changed = !playerOptions || options.names.length !== playerOptions.names.length ||
+    options.names.some((name, index) => name !== playerOptions.names[index]);
   playerOptions = options;
-  const placeholder = element('option', '', 'Scegli il tuo nome');
-  placeholder.value = '';
-  $('player-name').replaceChildren(placeholder, ...options.names.map(name => {
-    const item = element('option', '', name);
+  if (!changed) return;
+  const field = $('player-name');
+  const focused = playerChoices.contains(document.activeElement) ? document.activeElement.value : null;
+  if (!options.names.includes(field.value)) field.value = '';
+  playerChoices.replaceChildren(...options.names.map(name => {
+    const item = element('button', 'player-choice', name);
+    item.type = 'button';
     item.value = name;
+    item.tabIndex = -1;
+    item.setAttribute('role', 'option');
     return item;
   }));
+  syncPlayerChoice();
+  syncPlayerControls();
+  if (focused && !playerChoicesPanel.hidden) {
+    focusPlayerOption([...playerChoices.children].find(item => item.value === focused) || playerChoices.firstElementChild);
+  }
 }
 
+function syncPlayerChoice() {
+  const name = $('player-name').value;
+  $('player-picker-label').textContent = name || (groupCode && playerOptions && !playerOptions.names.length
+    ? 'Tutti i nomi sono già stati scelti' : 'Scegli il tuo nome');
+  for (const option of playerChoices.children) {
+    option.setAttribute('aria-selected', String(option.value === name));
+  }
+}
+
+function togglePlayerChoices(open) {
+  playerChoicesPanel.hidden = !open;
+  playerPicker.setAttribute('aria-expanded', String(open));
+  if (open) positionPlayerChoices();
+}
+
+function positionPlayerChoices() {
+  if (playerChoicesPanel.hidden) return;
+  const { top, bottom } = playerPicker.getBoundingClientRect();
+  const viewportTop = window.visualViewport?.offsetTop ?? 0;
+  const viewportHeight = window.visualViewport?.height ?? document.documentElement.clientHeight;
+  const above = top - viewportTop - 18;
+  const below = viewportTop + viewportHeight - bottom - 18;
+  const opensUp = below < 138 && above > below;
+  playerChoicesPanel.classList.toggle('opens-up', opensUp);
+  playerChoicesPanel.style.setProperty('--player-choices-height', Math.max(42, opensUp ? above : below) + 'px');
+}
+
+function focusPlayerOption(option) {
+  if (!option) return;
+  option.focus({ preventScroll: true });
+  const top = option.offsetTop;
+  const bottom = top + option.offsetHeight;
+  if (top < playerChoices.scrollTop) playerChoices.scrollTop = top;
+  else if (bottom > playerChoices.scrollTop + playerChoices.clientHeight) {
+    playerChoices.scrollTop = bottom - playerChoices.clientHeight;
+  }
+}
+
+function syncPlayerControls() {
+  const disabled = busy || Boolean(groupCode && !playerOptions?.names.length);
+  $('identify-submit').disabled = disabled;
+  playerPicker.disabled = disabled;
+  if (disabled) togglePlayerChoices(false);
+}
 
 function loadPhoto(face, image) {
   if (!photoLoads.has(face.id)) {
@@ -277,18 +365,20 @@ function render() {
   else title.replaceChildren('SLOT DEL', element('br'), 'SECRET SANTA');
   $('status').textContent = status;
   $('identify').hidden = phase !== 'identify';
-  $('identify-submit').disabled = busy;
-  $('player-name').disabled = busy;
+  syncPlayerControls();
   $('play-label').textContent = action;
   play.classList.toggle('spin-button', action === 'SPIN');
   if (action === 'SPIN') play.setAttribute('aria-keyshortcuts', 'Space');
   else play.removeAttribute('aria-keyshortcuts');
   play.hidden = !action;
-  play.disabled = busy;
+  play.disabled = busy || Boolean(warmSpin(game)?.pending);
+  replayPlay.hidden = phase !== 'done';
+  replayPlay.disabled = busy;
   const change = $('change-player');
-  change.hidden = !name;
+  change.hidden = !name || Boolean(groupCode);
   change.disabled = busy;
   if (name) change.textContent = name + ' · Cambia nome';
+  $('return-to-menu').disabled = busy;
   $('reel-frame').hidden = !active;
   $('meter').hidden = !active;
   $('shots').textContent = game.shots || 0;
@@ -354,6 +444,10 @@ function celebration() {
   }
 }
 
+function playSpinSound(effect, ...args) {
+  try { return effect(...args); } catch { return 0; }
+}
+
 function revealBonus() {
   const sparks = $('burst-sparks');
   if (!motion.matches) {
@@ -368,7 +462,7 @@ function revealBonus() {
   }
   cabinet.classList.add('bonus-celebrating');
   $('status').textContent = 'Bonus sbloccato!';
-  bonusChime();
+  playSpinSound(bonusChime);
 }
 
 function rollReel({ reel, track }, pool, phase, index) {
@@ -411,7 +505,7 @@ function rollReel({ reel, track }, pool, phase, index) {
       track.firstElementChild.remove();
       append(brake ? brake.queue.shift() : nextRandom());
       rowIndex++;
-      if (index === 0 || cruise < .01) tickSound();
+      if (index === 0 || cruise < .01) playSpinSound(tickSound);
     }
     track.style.transform = `translate3d(0, ${(rowIndex - distance) * 100 / (rows + 1)}%, 0)`;
     if (progress === 1) brake.resolve();
@@ -440,6 +534,9 @@ function rollReel({ reel, track }, pool, phase, index) {
         };
       });
     },
+    freeze() {
+      cancelAnimationFrame(frame);
+    },
     stop() {
       cancelAnimationFrame(frame);
       brake?.resolve();
@@ -453,32 +550,26 @@ function rollReel({ reel, track }, pool, phase, index) {
 
 async function spin() {
   const { phase } = game;
-  const number = (phase === 'base' ? game.baseCount : game.bonusCount) + 1;
+  const number = spinNumber(game);
   const pool = phase === 'bonus' ? game.faces.map(face => face.id) : [...symbolMap.keys()];
-  const startedAt = performance.now();
-  cabinet.classList.add('running');
-  showPayout([]);
-  $('reels').querySelectorAll('.paid-tile').forEach(tile => tile.classList.remove('paid-tile'));
   $('reels').setAttribute('aria-busy', 'true');
-  $('status').textContent = 'I rulli stanno girando…';
-  startSound();
-  const rollers = motion.matches ? [] : reels.map((column, index) => rollReel(column, pool, phase, index));
-  if (rollers.length) arrowRotation?.updatePlaybackRate(idleArrowPeriod / 850);
+  let rollers = [];
   let quick = false;
   const interrupted = new Promise(resolve => {
-    if (!rollers.length) return;
     requestQuickStop = () => {
       if (quick) return;
       quick = true;
       play.disabled = true;
-      $('status').textContent = 'Stop rapido…';
+      rollers.forEach(roller => roller.freeze());
       resolve();
+      playSpinSound(endSpinSound);
+      arrowRotation?.updatePlaybackRate(1);
+      cabinet.classList.remove('bonus-suspense');
+      $('status').textContent = 'Stop rapido…';
     };
   });
-  if (rollers.length) {
-    $('play-label').textContent = 'STOP';
-    play.disabled = false;
-  }
+  $('play-label').textContent = 'STOP';
+  play.disabled = false;
   const waitForReel = ms => quick ? Promise.resolve() : Promise.race([delay(ms), interrupted]);
   function lockSpinButton() {
     requestQuickStop = undefined;
@@ -488,25 +579,54 @@ async function spin() {
   }
 
   try {
-    const response = trial ? trialSpin(phase, number) : await api('game/spin', { data: { phase, number } });
-    const board = displayBoard(response.result, pool, number);
+    const recorded = replay ? replaySpin(game, replay) : trial ? trialSpin(phase, number) : null;
+    const confirmation = recorded ? Promise.resolve(recorded) : api('game/spin', {
+      data: { phase, number }, signal: AbortSignal.timeout?.(8000),
+    }).then(response => {
+      warmSpin(response.state);
+      return response;
+    }, error => ({ error }));
+    let result = recorded?.result || (preparedSpin?.state === game ? preparedSpin.result : undefined);
+    if (!result) {
+      $('status').textContent = 'Preparazione del giro…';
+      const { result: confirmed, error } = await confirmation;
+      if (error) throw error;
+      result = confirmed;
+    }
+
+    cabinet.classList.add('running');
+    showPayout([]);
+    $('reels').querySelectorAll('.paid-tile').forEach(tile => tile.classList.remove('paid-tile'));
+    if (!quick) {
+      $('status').textContent = 'I rulli stanno girando…';
+      if (!motion.matches) {
+        rollers = reels.map((column, index) => rollReel(column, pool, phase, index));
+        arrowRotation?.updatePlaybackRate(idleArrowPeriod / 850);
+      }
+      playSpinSound(startSound);
+    }
+    const board = displayBoard(result, pool, number);
     const twoSantas = phase === 'base' && board.slice(0, 2).every(column => column.includes(BONUS_SYMBOL));
     const twoFaces = phase === 'bonus' && board[0].some((cell, row) => cell === board[1][row]);
-    const payouts = response.result.payouts || [];
+    const payouts = result.payouts || [];
     const trigger = phase === 'base' && board.every(column => column.includes(BONUS_SYMBOL));
-    const won = phase === 'bonus' && response.result.cells.every(cell => cell === response.result.cells[0]);
-    await waitForReel(Math.max(0, 420 - (performance.now() - startedAt)));
+    const won = phase === 'bonus' && result.cells.every(cell => cell === result.cells[0]);
+    await waitForReel(420);
+
+    const remaining = new Set(reels.keys());
+    function landColumn(index) {
+      remaining.delete(index);
+      rollers[index]?.stop();
+      setReel(reels[index], board[index], phase);
+      playSpinSound(stopSound, index);
+    }
 
     async function stopColumn(index, pause) {
       await waitForReel(pause);
-      const column = reels[index];
+      if (quick) return;
       const roller = rollers[index];
-      if (roller) {
-        if (!quick) await Promise.race([roller.settle(board[index]), interrupted]);
-        roller.stop();
-      }
-      setReel(column, board[index], phase);
-      stopSound(index);
+      if (roller) await Promise.race([roller.settle(board[index]), interrupted]);
+      if (!quick) landColumn(index);
     }
 
     if (!quick && (twoSantas || twoFaces)) {
@@ -515,23 +635,27 @@ async function spin() {
         $('status').textContent = twoSantas ? 'Due Babbi Natale… ne manca uno!' : 'Due facce uguali…';
         if (twoSantas) {
           cabinet.classList.add('bonus-suspense');
-          bonusSuspenseSound();
+          playSpinSound(bonusSuspenseSound);
         }
         rollers[2]?.slow();
       }
       await stopColumn(2, twoSantas ? 730 : 300);
       cabinet.classList.remove('bonus-suspense');
-    } else {
+    } else if (!quick) {
       await Promise.all(reels.map((_, index) => stopColumn(index, 150 * index)));
     }
+    if (quick) for (const index of remaining) landColumn(index);
     lockSpinButton();
-    endSpinSound();
+    playSpinSound(endSpinSound);
+
+    const response = await confirmation;
+    if (response.error) throw response.error;
 
     if (payouts.length) {
       showPayout(payouts, true);
       showShotAward(payouts.length);
       $('status').textContent = 'Vincita! +' + shotLabel(payouts.length) + '.';
-      payoutSound();
+      playSpinSound(payoutSound);
       await delay(595);
       $('shots').textContent = response.state.shots;
       $('shot-meter').classList.add('paid');
@@ -543,20 +667,27 @@ async function spin() {
       reels.forEach((column, index) => setReel(column, board[index], phase, true));
       if (trigger) revealBonus();
       if (won) {
-        winSound();
+        playSpinSound(winSound);
         celebration();
       }
       await delay(trigger ? 1920 : 390);
     } else if (!payouts.length) {
       $('status').textContent = 'Giro a vuoto!';
-      await delay(missSound());
+      if (quick) {
+        game = response.state;
+        return 'Giro a vuoto!';
+      }
+      await delay(playSpinSound(missSound));
     }
     game = response.state;
     if (game.phase === 'trigger') preloadFaces();
+  } catch (error) {
+    if (error.name === 'TimeoutError') throw new Error('Risultato in ritardo. Premi SPIN per riprovare.');
+    throw error;
   } finally {
     lockSpinButton();
     rollers.forEach(roller => roller.stop());
-    endSpinSound();
+    playSpinSound(endSpinSound);
     cabinet.classList.remove('running', 'bonus-celebrating', 'bonus-suspense');
     $('bonus-burst').hidden = true;
     $('burst-sparks').replaceChildren();
@@ -567,7 +698,7 @@ async function spin() {
 }
 
 async function enter() {
-  const next = trial ? { ...game, phase: 'bonus' } : await api('game/enter', { post: true });
+  const next = trial || replay ? { ...game, phase: 'bonus' } : await api('game/enter', { post: true });
   const winners = reels.map(({ track }) => track.querySelector('.bonus-symbol'));
   if (motion.matches || !cabinet.animate || winners.some(winner => !winner)) {
     game = next;
@@ -641,17 +772,20 @@ async function loadGame(signal) {
   if (['trigger', 'bonus', 'done'].includes(game.phase)) preloadFaces();
 }
 
-async function gameAction(work, message = '') {
+async function gameAction(work, { message = '', allowStop = false } = {}) {
   if (busy) return;
   busy = true;
-  play.disabled = true;
+  let actionFinished;
+  actionDone = new Promise(resolve => { actionFinished = resolve; });
+  if (!allowStop) play.disabled = true;
+  replayPlay.disabled = true;
   $('change-player').disabled = true;
-  $('identify-submit').disabled = true;
-  $('player-name').disabled = true;
+  $('return-to-menu').disabled = true;
+  syncPlayerControls();
   if (message) $('status').textContent = message;
   let feedback;
   try {
-    await work();
+    feedback = await work();
   } catch (error) {
     feedback = error.message || 'Aggiornamento non riuscito. Riprova.';
     if (error.status === 401) {
@@ -661,12 +795,13 @@ async function gameAction(work, message = '') {
     }
   } finally {
     busy = false;
+    actionFinished();
     render();
     if (feedback) $('status').textContent = feedback;
   }
 }
 
-play.addEventListener('click', () => {
+function activatePlay() {
   if (requestQuickStop) {
     requestQuickStop();
     return;
@@ -683,19 +818,33 @@ play.addEventListener('click', () => {
         cabinet.classList.remove('lighting-bonus');
       }
     }
-    else await spin();
-  });
-});
+    else return spin();
+  }, { allowStop: play.classList.contains('spin-button') });
+}
+play.addEventListener('click', activatePlay);
+
+replayPlay.addEventListener('click', () => gameAction(async () => {
+  void unlockAudio();
+  replay ??= trial ? { ...trial.rounds, final: game } : await api('game/replay');
+  game = { ...replay.final, phase: 'base', baseCount: 0, bonusCount: 0, shots: 0, last: null, receipt: null };
+  requestAnimationFrame(() => play.focus({ preventScroll: true }));
+}, { message: 'Caricamento della partita…' }));
 
 document.addEventListener('keydown', event => {
-  if (event.key !== ' ' || event.defaultPrevented || event.isComposing ||
+  if ((event.key !== ' ' && event.code !== 'Space') || event.defaultPrevented || event.isComposing ||
       event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
       !play.classList.contains('spin-button') || !$('startup').hidden) return;
+  if (requestQuickStop) {
+    if (event.target instanceof Element && event.target.closest('input, select, textarea, [contenteditable]')) return;
+    event.preventDefault();
+    if (!event.repeat) activatePlay();
+    return;
+  }
   const control = event.target instanceof Element &&
     event.target.closest('button, input, select, textarea, a[href], summary, [contenteditable], [role="button"]');
   if (control && control !== play) return;
   event.preventDefault();
-  if (!event.repeat && !play.disabled) play.click();
+  if (!event.repeat && !play.disabled) activatePlay();
 });
 
 async function revealSlotAfterIdentify() {
@@ -710,7 +859,6 @@ async function revealSlotAfterIdentify() {
   outgoing.setAttribute('aria-hidden', 'true');
   outgoing.removeAttribute('id');
   outgoing.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
-  outgoing.querySelector('select').value = $('player-name').value;
   outgoing.classList.add('slot-entry-form');
   outgoing.style.top = (formBounds.top - start.top - inset.clientTop) + 'px';
   outgoing.style.left = (formBounds.left - start.left - inset.clientLeft) + 'px';
@@ -749,51 +897,117 @@ async function revealSlotAfterIdentify() {
   }
 }
 
-$('player-name').addEventListener('change', event => {
-  event.currentTarget.removeAttribute('aria-invalid');
-  $('player-name-error').hidden = true;
+function openPlayerChoices(fromEnd = false) {
+  if (playerPicker.disabled || !playerChoices.childElementCount) return;
+  togglePlayerChoices(true);
+  const selected = playerChoices.querySelector('[aria-selected="true"]');
+  focusPlayerOption(selected || (fromEnd ? playerChoices.lastElementChild : playerChoices.firstElementChild));
+}
+
+playerPicker.addEventListener('click', () => {
+  if (playerChoicesPanel.hidden) openPlayerChoices();
+  else togglePlayerChoices(false);
 });
+playerChoices.addEventListener('click', event => {
+  const choice = event.target.closest('.player-choice');
+  if (!choice) return;
+  $('player-name').value = choice.value;
+  syncPlayerChoice();
+  playerPicker.removeAttribute('aria-invalid');
+  $('player-name-error').hidden = true;
+  togglePlayerChoices(false);
+  playerPicker.focus({ preventScroll: true });
+});
+const playerPickerWrap = $('player-picker-wrap');
+playerPickerWrap.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !playerChoicesPanel.hidden) {
+    event.preventDefault();
+    togglePlayerChoices(false);
+    playerPicker.focus({ preventScroll: true });
+  } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+    event.preventDefault();
+    if (playerChoicesPanel.hidden) {
+      openPlayerChoices(event.key === 'ArrowUp' || event.key === 'End');
+      return;
+    }
+    const option = event.target.closest('.player-choice');
+    const first = playerChoices.firstElementChild;
+    const last = playerChoices.lastElementChild;
+    const target = event.key === 'Home' ? first : event.key === 'End' ? last
+      : event.key === 'ArrowDown' ? option?.nextElementSibling || first
+      : option?.previousElementSibling || last;
+    focusPlayerOption(target);
+  }
+});
+playerPickerWrap.addEventListener('focusout', event => {
+  if (event.relatedTarget && !playerPickerWrap.contains(event.relatedTarget)) togglePlayerChoices(false);
+});
+document.addEventListener('click', event => {
+  if (!playerChoicesPanel.hidden && !playerPickerWrap.contains(event.target)) togglePlayerChoices(false);
+});
+window.addEventListener('resize', positionPlayerChoices);
+window.visualViewport?.addEventListener('resize', positionPlayerChoices);
 
 $('identify').addEventListener('submit', event => {
   event.preventDefault();
   const field = $('player-name');
   const name = field.value;
   if (!name) {
+    $('player-name-error').textContent = 'Scegli il tuo nome per iniziare a giocare.';
     $('player-name-error').hidden = false;
-    field.setAttribute('aria-invalid', 'true');
-    field.focus({ preventScroll: true });
+    playerPicker.setAttribute('aria-invalid', 'true');
+    playerPicker.focus({ preventScroll: true });
     return;
   }
   void gameAction(async () => {
     void unlockAudio();
     if (playerOptions?.testing && playerOptions.names.includes(name)) beginTrial(name);
-    else game = await api('game/identify', { data: { name }, player: false });
-    if (invite) {
+    else {
+      try {
+        game = await api('game/identify', { data: { name }, player: false });
+      } catch (error) {
+        if (!groupCode || ![401, 409].includes(error.status)) throw error;
+        try { await refreshGroupNames(); } catch { /* Il prossimo aggiornamento riprova. */ }
+        $('player-name-error').textContent = error.message;
+        $('player-name-error').hidden = false;
+        return;
+      }
+    }
+    if (invite && location.pathname === '/gioca') {
       invite = '';
-      history.replaceState(null, '', '/');
+      history.replaceState(history.state, '', startupUrl('/gioca'));
     }
     if (['trigger', 'bonus', 'done'].includes(game.phase)) preloadFaces();
+    $('player-name-error').hidden = true;
     await revealSlotAfterIdentify();
     field.value = '';
+    syncPlayerChoice();
   });
 });
 
 $('change-player').addEventListener('click', () => gameAction(async () => {
   if (!trial) await api('game/leave', { post: true, player: false });
   trial = null;
-  if (invite) {
+  replay = null;
+  if (invite && location.pathname === '/gioca') {
     invite = '';
-    history.replaceState(null, '', '/');
+    history.replaceState(history.state, '', startupUrl('/gioca'));
   }
+  $('player-name').value = '';
+  syncPlayerChoice();
+  playerPicker.removeAttribute('aria-invalid');
+  $('player-name-error').hidden = true;
   game = { phase: 'identify', faces: [] };
+  requestAnimationFrame(() => playerPicker.focus({ preventScroll: true }));
 }));
 
-async function prepareSlot() {
+async function prepareSlot(navigation) {
   const signal = AbortSignal.timeout?.(3300);
   const [choices, current] = await Promise.allSettled([
     api('game/options', { player: false, signal }),
     api('game', { signal }),
   ]);
+  navigation?.throwIfAborted();
   if (choices.status === 'rejected') throw choices.reason;
   updatePlayerOptions(choices.value);
   if (current.status === 'fulfilled') {
@@ -806,21 +1020,219 @@ async function prepareSlot() {
   }
 }
 
-async function startGame() {
+async function startGame(navigation) {
   render();
   try {
-    await prepareSlot();
+    await prepareSlot(navigation);
     render();
   } catch (error) {
+    if (navigation.aborted) return;
     game = { phase: 'failed', faces: [] };
     render();
     $('status').textContent = error.message;
   }
 }
 
-async function openSlot() {
-  const loader = $('startup');
-  const page = [document.querySelector('.top'), $('main')];
+function startupUrl(path, code = '', preview = mutedPreview) {
+  const destination = new URL(path, location.origin);
+  if (code) destination.searchParams.set('codice', code);
+  if (preview) destination.searchParams.set('anteprima-silenziosa', '1');
+  return destination.href;
+}
+
+function showGroupError(id, message) {
+  const error = $(id);
+  error.textContent = message;
+  error.hidden = !message;
+}
+
+function setupGroupCreation() {
+  const names = $('group-names');
+  const count = $('group-participant-count');
+  const duplicateSummary = $('group-duplicate-summary');
+  const jump = $('group-first-duplicate');
+  const copyStatus = $('group-copy-status');
+  const fallback = $('group-copy-fallback');
+  let nextRowId = 0;
+  let toastTimer;
+  let copyAttempt = 0;
+
+  const participantLabel = size => size === 1 ? '1 partecipante' : size + ' partecipanti';
+
+  function reviewNames() {
+    const groups = new Map();
+    const rows = [...names.children].map((row, index) => {
+      const [number, field, remove, error] = row.children;
+      const position = index + 1;
+      number.textContent = position;
+      field.setAttribute('aria-label', 'Nome alla riga ' + position);
+      remove.setAttribute('aria-label', 'Rimuovi la riga ' + position);
+      const value = field.value.trim();
+      const key = normalizeName(value);
+      if (key) {
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(position);
+      }
+      return { field, error, position, value, key };
+    });
+    const repeated = [];
+    for (const { field, error, position, key } of rows) {
+      const matches = groups.get(key);
+      const duplicate = matches?.length > 1;
+      if (duplicate) {
+        repeated.push({ field, position });
+        const others = matches.slice(0, 4).filter(other => other !== position).slice(0, 3);
+        const extra = matches.length - 1 - others.length;
+        const where = others.join(', ') + (extra ? '…' : '');
+        error.textContent = others.length === 1 ? 'Nome ripetuto alla riga ' + where : 'Nome ripetuto alle righe ' + where;
+        field.setAttribute('aria-invalid', 'true');
+      } else {
+        error.textContent = '';
+        field.removeAttribute('aria-invalid');
+      }
+      error.hidden = !duplicate;
+    }
+    const total = participantLabel(groups.size);
+    if (count.textContent !== total) count.textContent = total;
+    duplicateSummary.hidden = !repeated.length;
+    if (repeated.length) {
+      $('group-duplicate-count').textContent = 'Correggi i nomi ripetuti in ' + repeated.length + ' righe.';
+      jump.textContent = 'Vai alla riga ' + repeated[0].position;
+    }
+    return { names: rows.filter(row => row.key).map(row => row.value), firstDuplicate: repeated[0]?.field };
+  }
+
+  function focusDuplicate(field) {
+    field.focus({ preventScroll: true });
+    field.scrollIntoView({ block: 'center' });
+  }
+  async function copyInvitation(button, textId) {
+    const attempt = ++copyAttempt;
+    const value = $(textId).textContent;
+    let copied = false;
+    fallback.hidden = true;
+    try {
+      await navigator.clipboard.writeText(value);
+      copied = true;
+    } catch {
+      if (attempt !== copyAttempt || $('startup-create').hidden) return;
+      fallback.value = value;
+      fallback.hidden = false;
+      fallback.classList.add('clipboard-buffer');
+      fallback.focus({ preventScroll: true });
+      fallback.select();
+      try { copied = document.execCommand('copy'); } catch { /* Leave the value selected for manual copy. */ }
+      fallback.classList.remove('clipboard-buffer');
+      if (copied) {
+        fallback.hidden = true;
+        button.focus({ preventScroll: true });
+      }
+    }
+    if (attempt !== copyAttempt || $('startup-create').hidden) return;
+    clearTimeout(toastTimer);
+    copyStatus.textContent = copied ? 'Copiato' : 'Copia il testo selezionato';
+    toastTimer = setTimeout(() => { copyStatus.textContent = ''; }, 2300);
+  }
+  function addName() {
+    const row = element('div', 'group-name-row');
+    const number = element('span', 'group-row-number');
+    number.setAttribute('aria-hidden', 'true');
+    const field = element('input');
+    field.name = 'name';
+    field.maxLength = 60;
+    field.autocomplete = 'off';
+    field.placeholder = 'Nome';
+    const remove = element('button', 'group-remove', '×');
+    remove.type = 'button';
+    const error = element('p', 'group-name-error');
+    error.id = 'group-row-error-' + (++nextRowId);
+    error.hidden = true;
+    field.setAttribute('aria-describedby', error.id);
+    remove.addEventListener('click', () => {
+      const next = row.nextElementSibling || row.previousElementSibling;
+      row.remove();
+      reviewNames();
+      showGroupError('group-create-error', '');
+      (next?.querySelector('input') || $('add-group-name')).focus();
+    });
+    row.append(number, field, remove, error);
+    names.append(row);
+    return field;
+  }
+  function reset() {
+    names.replaceChildren();
+    addName();
+    addName();
+    reviewNames();
+    $('create-group').hidden = false;
+    $('group-created').hidden = true;
+    showGroupError('group-create-error', '');
+    copyAttempt++;
+    clearTimeout(toastTimer);
+    copyStatus.textContent = '';
+    fallback.hidden = true;
+  }
+  reset();
+  $('add-group-name').addEventListener('click', () => {
+    const field = addName();
+    reviewNames();
+    field.focus();
+  });
+  $('create-group').addEventListener('input', () => {
+    reviewNames();
+    showGroupError('group-create-error', '');
+  });
+  jump.addEventListener('click', () => {
+    const { firstDuplicate } = reviewNames();
+    if (firstDuplicate) focusDuplicate(firstDuplicate);
+  });
+  $('create-group').addEventListener('submit', async event => {
+    event.preventDefault();
+    const submit = $('group-create-submit');
+    if (submit.disabled) return;
+    const { names: participantNames, firstDuplicate } = reviewNames();
+    if (firstDuplicate) {
+      focusDuplicate(firstDuplicate);
+      return;
+    }
+    if (participantNames.length < 2) {
+      showGroupError('group-create-error', 'Aggiungi almeno due partecipanti.');
+      return;
+    }
+    submit.disabled = true;
+    showGroupError('group-create-error', '');
+    try {
+      const { code } = await api('groups', { data: { names: participantNames }, player: false });
+      $('group-created-count').textContent = participantLabel(participantNames.length);
+      $('group-invite-code').textContent = code;
+      $('group-invite-link').textContent = startupUrl('/partecipa', code, false);
+      $('enter-created-group').href = startupUrl('/partecipa', code);
+      $('create-group').hidden = true;
+      $('group-created').hidden = false;
+      $('copy-group-code').focus();
+    } catch (error) {
+      showGroupError('group-create-error', error.message || 'Impossibile creare la lista. Riprova.');
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  for (const kind of ['code', 'link']) {
+    const button = $('copy-group-' + kind);
+    button.addEventListener('click', () => copyInvitation(button, 'group-invite-' + kind));
+  }
+  return reset;
+}
+
+let namesRequest;
+function refreshGroupNames() {
+  const code = groupCode;
+  namesRequest ??= api('game/options', { player: false, signal: AbortSignal.timeout?.(3300) })
+    .then(options => { if (groupCode === code) updatePlayerOptions(options); })
+    .finally(() => { namesRequest = null; });
+  return namesRequest;
+}
+
+function mountStartupReels() {
   const previews = [['bologna', 'birra', 'vino'], ['cola', 'tortellino', 'svapo'], ['rum', 'vino', 'bologna']];
   const belts = [
     ['startup-upper', ['bologna', 'canna', 'rum', 'cola', 'tortellino', 'birra']],
@@ -850,26 +1262,23 @@ async function openSlot() {
     reelWindow.append(strip);
     return reelWindow;
   }));
-  loader.hidden = false;
-  page.forEach(part => { part.inert = true; });
-  if (!mutedPreview) void playMusic();
-  const go = $('startup-go');
-  await new Promise(resolve => {
-    go.addEventListener('click', () => {
-      if (!mutedPreview) void unlockAudio();
-      resolve();
-    }, { once: true });
-  });
-  go.hidden = true;
-  $('startup-loading').hidden = false;
-  void startGame();
-  loader.classList.add('loading');
+}
 
+async function finishStartup(loader, signal) {
+  const slot = (async () => {
+    await actionDone;
+    if (signal.aborted) return;
+    trial = null;
+    replay = null;
+    preparedSpin = null;
+    game = { phase: 'loading', faces: [] };
+    await startGame(signal);
+  })();
   const started = performance.now();
   const duration = 2500;
   const reveal = 420;
   let frame;
-  let value = 0;
+  let value = -1;
   function progress(next) {
     if (value === next) return;
     value = next;
@@ -881,15 +1290,147 @@ async function openSlot() {
     progress(Math.min(99, Math.max(0, Math.floor(100 * (now - started) / (duration - reveal)))));
     frame = requestAnimationFrame(update);
   }
+  progress(0);
   frame = requestAnimationFrame(update);
+  signal.addEventListener('abort', () => cancelAnimationFrame(frame), { once: true });
   await new Promise(resolve => setTimeout(resolve, duration - reveal));
   cancelAnimationFrame(frame);
+  await slot;
+  if (signal.aborted) return;
   progress(100);
   loader.classList.add('ready');
   await new Promise(resolve => setTimeout(resolve, reveal));
+  if (signal.aborted) return;
   loader.hidden = true;
-  page.forEach(part => { part.inert = false; });
+  const header = document.querySelector('.top');
+  header.inert = false;
+  $('main').inert = false;
   syncMusicScene();
+  if (game.phase === 'identify' && !playerPicker.disabled) playerPicker.focus({ preventScroll: true });
+}
+
+function openSlot() {
+  const loader = $('startup');
+  const header = document.querySelector('.top');
+  const field = $('group-join-code');
+  const joinSubmit = $('group-join-submit');
+  const resetCreation = setupGroupCreation();
+  let navigation;
+  let validating;
+  mountStartupReels();
+  $('open-create').href = startupUrl('/crea');
+  $('open-join').href = startupUrl('/partecipa');
+
+  function codeError(message) {
+    showGroupError('group-join-error', message);
+    if (message) field.setAttribute('aria-invalid', 'true');
+    else field.removeAttribute('aria-invalid');
+  }
+
+  function showRoute(animate = false) {
+    navigation?.abort();
+    validating?.abort();
+    navigation = new AbortController();
+    const current = new URL(location.href);
+    const create = current.pathname === '/crea';
+    const join = current.pathname === '/partecipa';
+    const legacy = current.pathname === '/gioca';
+    const loading = history.state?.slotStarted === true;
+    const showGameEntry = loading || (!create && !join);
+    groupCode = loading && join ? current.searchParams.get('codice') || '' : '';
+    playerOptions = undefined;
+    loader.hidden = false;
+    loader.classList.remove('ready');
+    loader.classList.toggle('loading', loading);
+    $('startup-marquee').hidden = !showGameEntry;
+    $('startup-console').hidden = !showGameEntry;
+    $('startup-home').hidden = !showGameEntry || legacy || loading;
+    $('startup-go').hidden = !legacy || loading;
+    $('startup-create').hidden = !create || loading;
+    $('startup-join').hidden = !join || loading;
+    $('startup-loading').hidden = !loading;
+    field.value = current.searchParams.get('codice') || '';
+    field.readOnly = false;
+    joinSubmit.disabled = false;
+    codeError('');
+    header.inert = true;
+    $('main').inert = true;
+    header.hidden = !loading;
+    $('game-layout').hidden = !loading;
+    syncMusicScene();
+    loader.scrollTop = 0;
+    if (loading) {
+      void finishStartup(loader, navigation.signal);
+    } else if (animate) {
+      const panel = create ? $('startup-create') : join ? $('startup-join') : $('startup-marquee').parentElement;
+      if (!motion.matches) panel.animate?.([
+        { opacity: 0, transform: 'translateY(7px)' },
+        { opacity: 1, transform: 'translateY(0)' },
+      ], { duration: 210, easing: 'ease-out' });
+      if (create || join) panel.querySelector('h2').focus({ preventScroll: true });
+      else $(legacy ? 'startup-go' : 'open-create').focus({ preventScroll: true });
+    }
+  }
+
+  loader.addEventListener('click', event => {
+    const link = event.target.closest('a[href]');
+    if (!link || event.defaultPrevented || event.button !== 0 ||
+      event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (!mutedPreview) void playMusic();
+    if (link.id === 'open-create' && !$('group-created').hidden) resetCreation();
+    history.pushState(null, '', link.href);
+    showRoute(true);
+  });
+  window.addEventListener('popstate', () => showRoute(true));
+  function returnToMenu() {
+    history.pushState(null, '', startupUrl('/'));
+    showRoute(true);
+  }
+  for (const menu of document.querySelectorAll('.menu-link')) menu.addEventListener('click', returnToMenu);
+  $('startup-go').addEventListener('click', () => {
+    if (!mutedPreview) void unlockAudio();
+    history.pushState({ slotStarted: true }, '', location.href);
+    showRoute();
+  });
+  field.addEventListener('input', () => codeError(''));
+  $('join-group').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (joinSubmit.disabled) return;
+    const code = field.value.toUpperCase().replace(/[-\s]/g, '');
+    if (!/^[A-HJ-NP-Z2-9]{10}$/.test(code)) {
+      codeError('Inserisci un codice valido di 10 caratteri.');
+      field.focus();
+      return;
+    }
+    if (!mutedPreview) void unlockAudio();
+    joinSubmit.disabled = true;
+    field.readOnly = true;
+    codeError('');
+    validating = new AbortController();
+    const { signal } = validating;
+    try {
+      const requestSignal = AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(6000)]) : signal;
+      await api('game/options', { player: false, group: code, signal: requestSignal });
+      if (signal.aborted) return;
+      history.replaceState(null, '', startupUrl('/partecipa', code));
+      history.pushState({ slotStarted: true }, '', location.href);
+      showRoute();
+    } catch (error) {
+      if (signal.aborted) return;
+      field.readOnly = false;
+      joinSubmit.disabled = false;
+      codeError(error.message || 'Impossibile aprire il gruppo. Riprova.');
+      field.focus();
+    }
+  });
+  window.setInterval(() => {
+    if (groupCode && loader.hidden && game.phase === 'identify' && !busy && !document.hidden) {
+      void refreshGroupNames().catch(() => { /* Keep the last available list until the next refresh. */ });
+    }
+  }, 3500);
+  showRoute();
+  if (!mutedPreview) void playMusic();
 }
 
 function formField(caption, type, name, value = '') {
@@ -1004,7 +1545,7 @@ async function startAdmin() {
   $('game-layout').hidden = true;
   $('admin').hidden = false;
   $('copy-shared-link').addEventListener('click', async () => {
-    const link = new URL('/', location.origin).href;
+    const link = new URL('/gioca', location.origin).href;
     try {
       await navigator.clipboard.writeText(link);
       $('admin-message').textContent = 'Link comune copiato.';
@@ -1032,5 +1573,7 @@ async function startAdmin() {
   }
 }
 
-if (url.pathname === '/organizzatore') void startAdmin();
-else void openSlot();
+if (url.pathname === '/organizzatore') {
+  document.querySelector('.top').hidden = false;
+  void startAdmin();
+} else openSlot();

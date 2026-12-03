@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assignment, paidLines, resultFor, BONUS_SYMBOL, LIMIT, reelGrid, symbols } from '../public/game.js';
+import { assignment, paidLines, replaySpin, resultFor, BONUS_SYMBOL, LIMIT, reelGrid, symbols } from '../public/game.js';
 import { localEnvironment } from '../server/local-env.mjs';
 
 const { default: worker } = await import('../server/worker.js');
@@ -179,4 +179,115 @@ test('i vecchi URL della demo rimandano al link comune', async () => {
   const response = await worker.fetch(new Request('https://local.test/demo'), {});
   assert.equal(response.status, 302);
   assert.equal(response.headers.get('location'), '/');
+});
+
+test('gruppi con codice, nickname unici e prenotazione esclusiva tra browser', async t => {
+  const { database, env } = localEnvironment();
+  t.after(() => database.close());
+  const origin = 'https://local.test';
+  const call = (path, { code, cookie, data } = {}) => {
+    const url = new URL('/api/' + path, origin);
+    if (code) url.searchParams.set('gruppo', code);
+    const headers = new Headers();
+    if (cookie) headers.set('Cookie', cookie);
+    if (data) {
+      headers.set('Origin', origin);
+      headers.set('Content-Type', 'application/json');
+    }
+    return worker.fetch(new Request(url, {
+      method: data ? 'POST' : 'GET',
+      headers,
+      body: data && JSON.stringify(data),
+    }), env);
+  };
+  const create = names => call('groups', { data: { names } });
+  assert.equal((await create(['Giulia'])).status, 400);
+  assert.equal((await create(['Giulia', '  ＧＩＵＬＩＡ  '])).status, 409);
+
+  const created = await create(['Giulia', 'Luca']);
+  assert.equal(created.status, 201);
+  const { code } = await created.json();
+  assert.match(code, /^[A-HJ-NP-Z2-9]{10}$/);
+  const other = await (await create(['Giulia', 'Marta'])).json();
+  assert.notEqual(other.code, code);
+  assert.deepEqual((await (await call('game/options', { code: other.code })).json()).names, ['Giulia', 'Marta']);
+  assert.equal((await call('game/options', { code: 'AAAAAAAAAA' })).status, 404);
+  assert.equal((await call('game/options', { code: 'errore' })).status, 400);
+
+  const browser = async () => {
+    const options = await call('game/options', { code });
+    assert.deepEqual((await options.json()).names, ['Giulia', 'Luca']);
+    const cookie = options.headers.get('set-cookie');
+    assert.match(cookie, /HttpOnly; SameSite=Lax; Secure; Max-Age=/);
+    return cookie.split(';')[0];
+  };
+  const browsers = await Promise.all([browser(), browser()]);
+  assert.notEqual(...browsers);
+  const claim = (cookie, name) => call('game/identify', { code, cookie, data: { name } });
+  const attempts = await Promise.all(browsers.map(cookie => claim(cookie, 'Giulia')));
+  assert.deepEqual(attempts.map(response => response.status).sort(), [200, 409]);
+  const winningBrowser = attempts.findIndex(response => response.ok);
+  const winner = browsers[winningBrowser];
+  const otherBrowser = browsers[1 - winningBrowser];
+  const state = await attempts[winningBrowser].json();
+  assert.deepEqual(state.faces.map(face => face.name), ['Giulia', 'Luca']);
+  assert.equal(state.receipt, null);
+  assert.equal((await call('game/replay', { code, cookie: winner })).status, 409);
+  assert.deepEqual((await (await call('game/options', { code, cookie: otherBrowser })).json()).names, ['Luca']);
+  assert.deepEqual(await (await claim(winner, ' giulia ')).json(), state);
+  assert.equal((await claim(winner, 'Luca')).status, 409);
+  assert.equal((await call('game', { code: other.code, cookie: winner })).status, 401);
+  assert.equal((await claim(otherBrowser, 'Luca')).status, 200);
+  assert.deepEqual((await (await call('game/options', { code })).json()).names, []);
+  database.prepare('UPDATE participants SET trigger_at=2, win_at=2 WHERE group_code=?').run(code);
+  const play = async (phase, number) => {
+    const spin = await call('game/spin', { code, cookie: winner, data: { phase, number } });
+    assert.equal(spin.status, 200);
+    return spin.json();
+  };
+  const prepare = (phase, number, cookie = winner) => call('game/prepare', { code, cookie, data: { phase, number } });
+  assert.equal((await prepare('base', 1, '')).status, 401);
+  assert.equal((await prepare('base', 2)).status, 409);
+  const previews = await Promise.all([prepare('base', 1), prepare('base', 1)]);
+  assert(previews.every(response => response.status === 200));
+  const [first, repeated] = await Promise.all(previews.map(response => response.json()));
+  assert.deepEqual(first, repeated);
+  assert.deepEqual(await (await call('game', { code, cookie: winner })).json(), state);
+  const base = [await play('base', 1), await play('base', 2)];
+  assert.deepEqual(base[0].result, first.result);
+  assert.equal(base[1].state.phase, 'trigger');
+  assert.equal((await call('game/enter', { code, cookie: winner, data: {} })).status, 200);
+  const firstBonus = await play('bonus', 1);
+  const lastBonusPreview = await (await prepare('bonus', 2)).json();
+  assert.deepEqual(await (await call('game', { code, cookie: winner })).json(), firstBonus.state);
+  const bonus = [firstBonus, await play('bonus', 2)];
+  assert.deepEqual(bonus[1].result, lastBonusPreview.result);
+  const final = bonus[1].state;
+  assert.equal(final.phase, 'done');
+  assert.equal((await call('game/replay', { code })).status, 401);
+  assert.equal((await call('game/replay', { code, cookie: otherBrowser })).status, 409);
+  const recorded = await call('game/replay', { code, cookie: winner });
+  assert.equal(recorded.status, 200);
+  const replay = await recorded.json();
+  assert.deepEqual(replay, {
+    base: base.map(turn => turn.result),
+    bonus: bonus.map(turn => turn.result),
+    final,
+  });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let replayed = { ...final, phase: 'base', baseCount: 0, bonusCount: 0, shots: 0, last: null, receipt: null };
+    for (const turn of [...base, ...bonus]) {
+      if (replayed.phase === 'trigger') replayed = { ...replayed, phase: 'bonus' };
+      const { result, state: next } = replaySpin(replayed, replay);
+      assert.deepEqual(result, turn.result);
+      assert.deepEqual(next, turn.state);
+      replayed = next;
+    }
+  }
+  assert.deepEqual(await (await call('game', { code, cookie: winner })).json(), final);
+  assert.equal((await (await call('game/options')).json()).testing, true);
+
+  const many = Array.from({ length: 120 }, (_, index) => 'Ospite ' + (index + 1));
+  const large = await (await create(many)).json();
+  assert.equal((await (await call('game/options', { code: large.code })).json()).names.length, many.length);
 });
