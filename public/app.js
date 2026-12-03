@@ -249,7 +249,7 @@ function render() {
   $('reels').setAttribute('aria-label', bonus ? 'Una riga di tre simboli' : 'Tre rulli di tre simboli');
   const title = $('marquee-title');
   if (bonus) title.replaceChildren('CERCA IL TUO', element('br'), 'SECRET SANTA');
-  else title.replaceChildren('LA SLOT DEL', element('br'), 'SECRET SANTA');
+  else title.textContent = 'SECRET SANTA';
   $('status').textContent = status;
   $('identify').hidden = phase !== 'identify';
   $('identify-submit').disabled = busy;
@@ -732,14 +732,13 @@ async function openSlot() {
   });
   go.hidden = true;
   $('startup-loading').hidden = false;
-  const gameReady = startGame();
+  void startGame();
   loader.classList.add('loading');
 
   const started = performance.now();
-  const duration = 4000;
+  const duration = 2500;
   const reveal = 420;
   let frame;
-  let timeout;
   let value = 0;
   function progress(next) {
     if (value === next) return;
@@ -753,25 +752,13 @@ async function openSlot() {
     frame = requestAnimationFrame(update);
   }
   frame = requestAnimationFrame(update);
-  const assets = ['/simboli-degli-amici.webp', '/babbo-natale-bonus.webp'];
-  const decoded = Promise.allSettled(assets.map(async src => {
-    const asset = new Image();
-    asset.src = src;
-    await asset.decode();
-  }));
-  const assetLimit = new Promise(resolve => { timeout = setTimeout(resolve, 3200); });
-  try {
-    const intro = new Promise(resolve => setTimeout(resolve, duration - reveal));
-    await Promise.all([gameReady, intro, Promise.race([decoded, assetLimit])]);
-  } finally {
-    clearTimeout(timeout);
-    cancelAnimationFrame(frame);
-    progress(100);
-    loader.classList.add('ready');
-    await new Promise(resolve => setTimeout(resolve, reveal));
-    loader.hidden = true;
-    page.forEach(part => { part.inert = false; });
-  }
+  await new Promise(resolve => setTimeout(resolve, duration - reveal));
+  cancelAnimationFrame(frame);
+  progress(100);
+  loader.classList.add('ready');
+  await new Promise(resolve => setTimeout(resolve, reveal));
+  loader.hidden = true;
+  page.forEach(part => { part.inert = false; });
 }
 
 function formField(caption, type, name, value = '') {
