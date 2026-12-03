@@ -273,26 +273,26 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
 .bonus-suspense .reel.hesitating::after { box-shadow: inset 0 0 0 2px #e2a35a, inset 0 0 20px #893f3d9c }
 @keyframes suspense-glow { to { box-shadow: inset 0 0 0 3px #fff5c3, inset 0 0 25px #ffae58d9 } }
 .slot-tile.matched:not(:has(.bonus-symbol)) { animation: flash .72s ease-in-out 2; background: #fae7cd; box-shadow: inset 0 0 0 2px #8d2942, inset 0 0 17px #9f32435c }
-:where(.slot-tile.matched, .bonus-suspense .reel:nth-child(-n + 2) .slot-tile) > .bonus-symbol { isolation: isolate }
-:where(.slot-tile.matched, .bonus-suspense .reel:nth-child(-n + 2) .slot-tile) > .bonus-symbol::before {
+:where(.slot-tile.matched, .transition-santa, .bonus-suspense .reel:nth-child(-n + 2) .slot-tile) > .bonus-symbol { isolation: isolate }
+:where(.slot-tile.matched, .transition-santa, .bonus-suspense .reel:nth-child(-n + 2) .slot-tile) > .bonus-symbol::before {
   content: ''; position: absolute; inset: 0; z-index: -1;
   background: radial-gradient(circle, #fff5bd 0 24%, #ffd682 39%, #eaaa48a0 58%, transparent 74%);
   opacity: calc(.72 + .28 * var(--santa-breath, 0));
 }
 #reels .slot-tile { transition: filter .24s ease-out }
-.cabinet:is(.trigger, .bonus-celebrating) #reels .slot-tile:not(.matched) {
+.cabinet:is(.trigger, .bonus-celebrating):not(.lighting-bonus) #reels .slot-tile:not(.matched) {
   filter: brightness(.73) saturate(.58);
 }
-.slot-tile.matched:has(.bonus-symbol) {
+.cabinet:not(.lighting-bonus) .slot-tile.matched:has(.bonus-symbol) {
   background: radial-gradient(ellipse at 50% 46%, #fff8df 10%, #f9dfa4 74%, #edc67f);
 }
-.slot-tile.matched > .bonus-symbol::before {
+:is(.slot-tile.matched, .transition-santa) > .bonus-symbol::before {
   inset: auto; top: 46%; left: 50%; width: min(112cqh, 96cqw); aspect-ratio: 1;
   transform: translate(-50%, -50%);
   background: radial-gradient(circle closest-side, #fff8ce 0 57%, #fff6bd 66%, #e8a43c 72%, #ffda7cbd 82%, transparent 100%);
   opacity: calc(.87 + .13 * var(--santa-breath, 0));
 }
-.slot-tile.matched .bonus-badge {
+:is(.slot-tile.matched, .transition-santa) .bonus-badge {
   background: linear-gradient(#fff0b5, #eab153); color: #522516; border-color: #fff3bd;
   box-shadow: 0 2px 6px #96502560;
 }
@@ -302,12 +302,20 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
 .cabinet.bonus .cabinet-inset { background: radial-gradient(ellipse at 50% 0,#50345d,#32203c 62%,#211427) }
 .cabinet.bonus .marquee { background: radial-gradient(ellipse at 50% 0,#5d345c,#251326 70%) }
 .reel-frame.folding-rows { display: grid; align-content: center }
-.reel-frame.folding-rows:not(.unveiling-faces) .slot-tile .bonus-symbol { visibility: hidden }
+.reel-frame.folding-rows:not(.unveiling-faces) #reels .slot-tile .bonus-symbol { visibility: hidden }
+.cabinet.lighting-bonus #reels .slot-tile {
+  filter: brightness(1.10) saturate(1.04);
+  transition: none;
+}
+.cabinet.lighting-bonus:not(.bonus) #reels .slot-tile:nth-child(2),
+.cabinet.lighting-bonus.bonus #reels .slot-tile {
+  filter: brightness(1.17) saturate(1.12);
+}
 .bonus-transition { position: absolute; z-index: 4; inset: 0; overflow: hidden; pointer-events: none }
 .bonus-transition::before, .bonus-transition::after {
   content: ''; position: absolute; inset-inline: 0; height: 34%;
-  background: repeating-linear-gradient(#271328 0 10px, #3f2536 11px, #521f39 13px, #21101d 17px);
-  box-shadow: 0 0 14px #120718, inset 0 0 24px #12091bc0;
+  background: repeating-linear-gradient(#f9dc9b3b 0 10px, #ffe8ac65 11px, #fff4ce58 13px, #f3bf6b36 17px);
+  box-shadow: 0 0 12px #fff0bc7a, inset 0 0 20px #ffe4a355;
   animation: fold-slot-row .73s cubic-bezier(.32,.08,.28,1) both;
 }
 .bonus-transition::before { top: 0; border-bottom: 2px solid #ffc981; --fold-y: -105% }
@@ -318,7 +326,7 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
 }
 .transition-santa .symbol { position: absolute; inset: 5% 7% }
 .unveiling-faces .bonus-transition::before, .unveiling-faces .bonus-transition::after {
-  animation: unfold-slot-row .55s cubic-bezier(.22,.74,.28,1) both;
+  animation: unfold-slot-row .85s cubic-bezier(.22,.74,.28,1) both;
 }
 @keyframes fold-slot-row { from { transform: translateY(var(--fold-y)) } }
 @keyframes unfold-slot-row { to { transform: translateY(var(--fold-y)) } }
@@ -373,12 +381,8 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
 .spin-button .spin-arrows {
   display: block; position: absolute; inset: 0; width: 100%; height: 100%;
   pointer-events: none; color: #ffd28b; filter: drop-shadow(0 1px 2px #3d102b);
-  animation: spin-arrows 5.5s linear infinite;
 }
-.spin-button:hover .spin-arrows { animation-duration: 2s }
 .cabinet.running .spin-button { opacity: .88 }
-.cabinet.running .spin-arrows { animation-duration: .85s }
-@keyframes spin-arrows { to { transform: rotate(360deg) } }
 .cabinet.trigger .play { animation: neon 1s ease-in-out infinite alternate }
 @keyframes neon { to { box-shadow: 0 4px 0 #8e4a2d, 0 0 25px #ffc47c9c; filter: brightness(1.14) } }
 .lever { position: absolute; z-index: -1; right: -37px; top: 38%; width: 46px; height: 120px; transform-origin: 0 90%; }
@@ -506,7 +510,6 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; scroll-behavior: auto !important; transition-duration: .01ms !important }
-  .spin-button .spin-arrows { animation: none }
   .sync-bonus .reel-frame { animation: none }
   .startup.loading .startup-window .startup-strip, .startup-belt-strip, .startup.ready, .startup.ready .startup-reels, .shot-award, .award-glasses .shot-glass { animation: none }
 }

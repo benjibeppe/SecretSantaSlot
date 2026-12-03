@@ -3,8 +3,8 @@ import {
 } from './game.js?v=menu';
 import {
   audioEnabled, unlockAudio, startSound, endSpinSound, stopSound, tickSound, bonusChime, bonusOpeningSound, winSound,
-  missSound, payoutSound, setMusicScene, bonusSuspenseSound, playSantaLaugh, slotEntrySound,
-} from './audio.js?v=accensione-slot';
+  missSound, payoutSound, setMusicScene, bonusSuspenseSound, playSantaLaugh, slotEntrySound, playMusic,
+} from './audio.js?v=aura-glory';
 
 const $ = id => document.getElementById(id);
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -49,6 +49,20 @@ audioEnabled(!mutedPreview, !mutedPreview);
 const cabinet = $('cabinet');
 cabinet.classList.toggle('sync-bonus', typeof globalThis.CSS?.registerProperty === 'function');
 const play = $('play');
+const idleArrowPeriod = 5500;
+const arrowRotation = play.querySelector('.spin-arrows').animate?.([
+  { transform: 'rotate(0turn)' },
+  { transform: 'rotate(1turn)' },
+], { duration: idleArrowPeriod, iterations: Infinity });
+
+if (arrowRotation) {
+  const respectMotionPreference = () => {
+    if (motion.matches) arrowRotation.pause();
+    else arrowRotation.play();
+  };
+  respectMotionPreference();
+  motion.addEventListener('change', respectMotionPreference);
+}
 const reels = Array.from({ length: REELS }, () => {
   const reel = element('div', 'reel');
   const track = element('div', 'reel-track');
@@ -239,10 +253,19 @@ function showReceipt() {
 
 const shotLabel = count => count === 1 ? '1 shottino' : count + ' shottini';
 
+function syncMusicScene() {
+  const { phase } = game;
+  if (!$('startup').hidden || phase === 'loading' || phase === 'identify') {
+    setMusicScene('intro');
+  } else {
+    setMusicScene(phase === 'bonus' || phase === 'done' ? 'bonus' : 'base');
+  }
+}
+
 function render() {
   const { phase, last, name, faces } = game;
   const bonus = phase === 'bonus' || phase === 'done';
-  setMusicScene(bonus ? 'bonus' : 'base');
+  syncMusicScene();
   const [status, action] = labels[phase];
   const active = ['base', 'trigger', 'bonus', 'done'].includes(phase);
   cabinet.classList.toggle('bonus', bonus);
@@ -440,6 +463,7 @@ async function spin() {
   $('status').textContent = 'I rulli stanno girando…';
   startSound();
   const rollers = motion.matches ? [] : reels.map((column, index) => rollReel(column, pool, phase, index));
+  if (rollers.length) arrowRotation?.updatePlaybackRate(idleArrowPeriod / 850);
   let quick = false;
   const interrupted = new Promise(resolve => {
     if (!rollers.length) return;
@@ -458,6 +482,7 @@ async function spin() {
   const waitForReel = ms => quick ? Promise.resolve() : Promise.race([delay(ms), interrupted]);
   function lockSpinButton() {
     requestQuickStop = undefined;
+    arrowRotation?.updatePlaybackRate(1);
     play.disabled = true;
     $('play-label').textContent = 'SPIN';
   }
@@ -555,8 +580,8 @@ async function enter() {
   const bounds = frame.getBoundingClientRect();
   const centerY = bounds.top + bounds.height / 2;
   const beats = [410, 600, 805];
-  const grow = 460;
-  const dissolve = { delay: grow, duration: 260, easing: 'ease-in-out' };
+  const grow = 730;
+  const dissolve = { delay: grow, duration: 350, easing: 'ease-in-out' };
   const santas = winners.map((winner, column) => {
     const rect = winner.parentElement.getBoundingClientRect();
     const santa = element('div', 'transition-santa');
@@ -650,7 +675,14 @@ play.addEventListener('click', () => {
     void unlockAudio();
     if (game.phase === 'failed') await prepareSlot();
     else if (game.phase === 'waiting') await loadGame();
-    else if (game.phase === 'trigger') await enter();
+    else if (game.phase === 'trigger') {
+      cabinet.classList.add('lighting-bonus');
+      try {
+        await enter();
+      } finally {
+        cabinet.classList.remove('lighting-bonus');
+      }
+    }
     else await spin();
   });
 });
@@ -820,6 +852,7 @@ async function openSlot() {
   }));
   loader.hidden = false;
   page.forEach(part => { part.inert = true; });
+  if (!mutedPreview) void playMusic();
   const go = $('startup-go');
   await new Promise(resolve => {
     go.addEventListener('click', () => {
@@ -856,6 +889,7 @@ async function openSlot() {
   await new Promise(resolve => setTimeout(resolve, reveal));
   loader.hidden = true;
   page.forEach(part => { part.inert = false; });
+  syncMusicScene();
 }
 
 function formField(caption, type, name, value = '') {

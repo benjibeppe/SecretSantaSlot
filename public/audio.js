@@ -2,14 +2,13 @@ let context;
 let effectsBus;
 let texture;
 let rolling;
-let santaLaughLoad;
-let santaLaughBuffer;
-const tracks = { base: '/ritmo-del-pratello.mp3', bonus: '/turbo-santa.mp3' };
+const santaGreeting = { path: '/babbo-natale-oh-oh-oh.mp3?v=merry' };
+const sadTrombone = { path: '/sad-trombone.mp3' };
+const tracks = { intro: '/aura-intro.mp3?v=glory', base: '/ritmo-del-pratello.mp3', bonus: '/turbo-santa.mp3' };
 let music;
 let musicTrack;
-let musicStarted = false;
 let duckTimer;
-let musicScene = 'base';
+let musicScene = 'intro';
 let soundEnabled = true;
 let musicEnabled = true;
 const volume = { effects: .82, music: .54 };
@@ -42,16 +41,9 @@ export function unlockAudio() {
   if (soundEnabled) {
     try {
       if (!context) initialize();
-      if (context && !santaLaughLoad) {
-        // SantaClaus_HoHoHo by Bollenator (CC0), https://freesound.org/s/325180/
-        santaLaughLoad = fetch('/babbo-natale-oh-oh-oh.mp3?v=merry')
-          .then(response => {
-            if (!response.ok) throw new Error('Audio del Bonus non disponibile.');
-            return response.arrayBuffer();
-          })
-          .then(bytes => context.decodeAudioData(bytes))
-          .then(buffer => { santaLaughBuffer = buffer; })
-          .catch(() => { santaLaughLoad = undefined; });
+      if (context) {
+        preloadEffect(santaGreeting);
+        preloadEffect(sadTrombone);
       }
       if (context && context.state !== 'running') void context.resume().catch(() => {});
     } catch { /* The slot stays playable without effects. */ }
@@ -59,13 +51,25 @@ export function unlockAudio() {
   return playing;
 }
 
+function preloadEffect(effect) {
+  if (effect.loading) return;
+  effect.loading = fetch(effect.path)
+    .then(response => {
+      if (!response.ok) throw new Error('Effetto audio non disponibile.');
+      return response.arrayBuffer();
+    })
+    .then(bytes => context.decodeAudioData(bytes))
+    .then(buffer => { effect.buffer = buffer; })
+    .catch(() => { effect.loading = undefined; });
+}
+
 export function setMusicScene(scene) {
   if (scene === musicScene) return;
   musicScene = scene;
-  if (musicStarted) void playMusic();
+  if (music) void playMusic();
 }
 
-async function playMusic() {
+export async function playMusic() {
   if (!musicEnabled) return false;
   try {
     if (!music) {
@@ -79,7 +83,6 @@ async function playMusic() {
       music.src = tracks[musicScene];
     }
     await music.play();
-    musicStarted = true;
     return true;
   } catch {
     return false;
@@ -213,45 +216,18 @@ function shout() {
   voice.stop(start + .46);
 }
 
-function trombone() {
-  const now = context.currentTime;
-  [392, 370, 349, 261.63].forEach((note, index) => {
-    const time = now + index * .145;
-    const held = index === 3;
-    const end = time + (held ? .43 : .128);
-    const brass = context.createOscillator();
-    const mute = context.createBiquadFilter();
-    const level = context.createGain();
-    brass.type = 'sawtooth';
-    brass.frequency.setValueAtTime(note * 1.05, time);
-    brass.frequency.exponentialRampToValueAtTime(note, time + .035);
-    brass.frequency.exponentialRampToValueAtTime(note * (held ? .79 : .96), end);
-    mute.type = 'lowpass';
-    mute.Q.value = 2.4;
-    mute.frequency.setValueAtTime(590, time);
-    mute.frequency.exponentialRampToValueAtTime(held ? 1380 : 1850, time + .035);
-    mute.frequency.exponentialRampToValueAtTime(430, end);
-    level.gain.setValueAtTime(.0001, time);
-    level.gain.linearRampToValueAtTime(.27, time + .025);
-    level.gain.exponentialRampToValueAtTime(.14, end - .05);
-    level.gain.exponentialRampToValueAtTime(.0001, end);
-    brass.connect(mute).connect(level).connect(effectsBus);
-    brass.start(time);
-    brass.stop(end);
-  });
-}
-
-const missEffects = [[shout, 530], [trombone, 880]];
-let nextMiss = 0;
+let playTromboneNext = true;
 
 export function missSound() {
-  const [effect, duration] = missEffects[nextMiss];
-  nextMiss = (nextMiss + 1) % missEffects.length;
+  const sample = playTromboneNext && sadTrombone.buffer;
+  playTromboneNext = !playTromboneNext;
+  const duration = sample ? sample.duration : .53;
   if (soundEnabled && context?.state === 'running') {
-    duck(duration / 1000);
-    effect();
+    duck(duration);
+    if (sample) playEffect(sample);
+    else shout();
   }
-  return duration;
+  return duration * 1000;
 }
 
 export function bonusSuspenseSound() {
@@ -297,13 +273,17 @@ export function slotEntrySound() {
   });
 }
 
+function playEffect(buffer) {
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.connect(effectsBus);
+  source.start();
+}
+
 export function playSantaLaugh() {
-  if (!soundEnabled || context?.state !== 'running' || !santaLaughBuffer) return;
-  duck(santaLaughBuffer.duration);
-  const voice = context.createBufferSource();
-  voice.buffer = santaLaughBuffer;
-  voice.connect(effectsBus);
-  voice.start();
+  if (!soundEnabled || context?.state !== 'running' || !santaGreeting.buffer) return;
+  duck(santaGreeting.buffer.duration);
+  playEffect(santaGreeting.buffer);
 }
 
 export function winSound() {
