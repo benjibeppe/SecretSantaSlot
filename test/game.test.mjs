@@ -1,9 +1,27 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assignment, paidLines, replaySpin, resultFor, BONUS_SYMBOL, LIMIT, reelGrid, symbols } from '../public/game.js';
+import { assignment, exclusionConflict, CREDITS, creditBalance, paidLines, replaySpin, resultFor, BONUS_SYMBOL, LIMIT, reelGrid, symbols } from '../public/game.js';
 import { localEnvironment } from '../server/local-env.mjs';
 
 const { default: worker } = await import('../server/worker.js');
+test('il saldo scala a ogni giro e passa dalla slot normale al Bonus', () => {
+  assert.equal(creditBalance(), CREDITS.opening);
+  assert.equal(creditBalance(1), CREDITS.opening - CREDITS.bet);
+  assert.equal(creditBalance(6, 3), creditBalance(6) - 3 * CREDITS.bet);
+  assert(creditBalance(LIMIT.base, LIMIT.bonus) > 0);
+});
+
+test('le esclusioni segnalano chi si contende gli stessi destinatari', () => {
+  const people = ['Benji', 'Franco', 'Pes'];
+  const exclusions = [['Benji', 'Franco']];
+  assert.equal(exclusionConflict(people, exclusions), null);
+  const conflict = exclusionConflict(people, [...exclusions, ['Franco', 'Benji']]);
+  assert.deepEqual(new Set(conflict.givers), new Set(['Benji', 'Franco']));
+  assert.deepEqual(conflict.recipients, ['Pes']);
+  assert.deepEqual(exclusionConflict(people, [['Benji', 'Franco'], ['Benji', 'Pes']]),
+    { givers: ['Benji'], recipients: [] });
+});
+
 test('sorteggio uno a uno per gruppi da 2 a 60 persone', () => {
   for (const size of [2, 3, 10, 60]) {
     const ids = Array.from({ length: size }, (_, i) => String(i));
@@ -203,6 +221,25 @@ test('gruppi con codice, nickname unici e prenotazione esclusiva tra browser', a
   const create = names => call('groups', { data: { names } });
   assert.equal((await create(['Giulia'])).status, 400);
   assert.equal((await create(['Giulia', '  ＧＩＵＬＩＡ  '])).status, 409);
+
+  const createWithExclusions = (names, exclusions) => call('groups', { data: { names, exclusions } });
+  assert.equal((await createWithExclusions(['Giulia', 'Luca'], null)).status, 400);
+  assert.equal((await createWithExclusions(['Giulia', 'Luca'], [['Giulia', 'Marta']])).status, 400);
+  assert.equal((await createWithExclusions(['Giulia', 'Luca'], [['Giulia', ' GIULIA ']])).status, 400);
+  const impossible = await createWithExclusions(['Giulia', 'Luca'], [['Giulia', 'Luca']]);
+  assert.equal(impossible.status, 409);
+  assert.match((await impossible.json()).error, /sorteggio non è possibile/);
+  assert.equal(database.prepare('SELECT count(*) AS total FROM secret_santa_groups').get().total, 0);
+
+  const constrained = await createWithExclusions(['Giulia', 'Luca', 'Marta'], [[' giulia ', ' LUCA ']]);
+  assert.equal(constrained.status, 201);
+  const constrainedGroup = await constrained.json();
+  const matches = database.prepare(`
+    SELECT giver.name AS giver, recipient.name AS recipient
+    FROM participants AS giver JOIN participants AS recipient ON recipient.id = giver.recipient_id
+    WHERE giver.group_code = ? ORDER BY giver.name
+  `).all(constrainedGroup.code).map(row => [row.giver, row.recipient]);
+  assert.deepEqual(matches, [['Giulia', 'Marta'], ['Luca', 'Giulia'], ['Marta', 'Luca']]);
 
   const created = await create(['Giulia', 'Luca']);
   assert.equal(created.status, 201);

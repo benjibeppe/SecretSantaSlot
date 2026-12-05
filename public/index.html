@@ -7,8 +7,8 @@
   <meta name="description" content="Fai girare la slot e scopri a chi portare un regalo.">
   <title>Secret Santa Slot</title>
   <link rel="icon" href="/favicon.svg?v=cappello-grande" type="image/svg+xml">
-  <link rel="stylesheet" href="/style.css?v=riordino">
-  <script type="module" src="/app.js?v=riordino"></script>
+  <link rel="stylesheet" href="/style.css?v=pupazzo-grande">
+  <script type="module" src="/app.js?v=layout-partecipanti"></script>
 </head>
 <body>
   <div class="bonus-atmosphere" aria-hidden="true"></div>
@@ -39,14 +39,46 @@
       <section id="startup-create" class="group-panel" aria-labelledby="create-title" hidden>
         <h2 id="create-title" tabindex="-1">Crea un Secret Santa</h2>
         <form id="create-group" class="group-form" novalidate>
-          <p>Inserisci un nome diverso per ogni partecipante.</p>
-          <output id="group-participant-count" class="group-list-count" role="status">0 partecipanti</output>
-          <div id="group-names" class="group-names"></div>
-          <button id="add-group-name" class="group-add" type="button">+ Aggiungi nome</button>
-          <div id="group-duplicate-summary" class="group-duplicate-summary" hidden>
-            <p id="group-duplicate-count" class="group-error"></p>
-            <button type="button" id="group-first-duplicate" class="group-duplicate-jump"></button>
-          </div>
+          <section class="group-roster" aria-labelledby="group-roster-title">
+            <div class="group-roster-heading">
+              <h3 id="group-roster-title">Partecipanti</h3>
+              <output id="group-participant-count" aria-label="0 partecipanti" role="status">0</output>
+            </div>
+            <p>Inserisci un nome diverso per ogni partecipante.</p>
+            <div id="group-names" class="group-names"></div>
+            <p id="group-duplicate-count" class="group-error" role="status" hidden></p>
+          </section>
+          <section class="group-exclusion-section" aria-labelledby="group-exclusions-toggle">
+            <button id="group-exclusions-toggle" class="startup-go" type="button" aria-expanded="false" aria-controls="group-exclusions">Esclusioni</button>
+            <div id="group-exclusions" class="group-exclusions" hidden>
+              <div id="group-exclusion-overview" class="exclusion-view">
+                <p id="group-exclusion-warning" class="group-error" role="status" hidden></p>
+                <p id="group-exclusion-empty">Inserisci almeno due nomi per impostare le esclusioni.</p>
+                <ul id="group-exclusion-list" class="exclusion-list" aria-label="Esclusioni per partecipante"></ul>
+              </div>
+              <section id="group-exclusion-editor" class="exclusion-view" aria-labelledby="group-exclusion-title" hidden>
+                <h3 id="group-exclusion-title" class="exclusion-editor-title" tabindex="-1">
+                  <span id="group-exclusion-name"></span><span> ha escluso:</span>
+                </h3>
+                <p id="group-exclusion-none">Nessun nome escluso.</p>
+                <ul id="group-exclusion-selected" class="exclusion-list" aria-label="Nomi esclusi" hidden></ul>
+                <div id="group-exclusion-picker-wrap" class="player-picker-wrap">
+                  <button id="group-exclusion-picker" class="player-picker" type="button" aria-haspopup="listbox"
+                    aria-expanded="false" aria-controls="group-exclusion-choices">Aggiungi un nome da escludere</button>
+                  <div id="group-exclusion-picker-panel" class="player-choices-panel" hidden>
+                    <div id="group-exclusion-choices" class="player-choices" role="listbox" aria-label="Nomi da escludere"></div>
+                  </div>
+                </div>
+                <p id="group-exclusion-conflict" class="group-error" role="status" hidden></p>
+                <button id="group-exclusion-done" class="exclusion-done" type="button">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m5 12 4 4L19 6"/>
+                  </svg>
+                  Fatto
+                </button>
+              </section>
+            </div>
+          </section>
           <p id="group-create-error" class="group-error" role="status" hidden></p>
           <button id="group-create-submit" class="startup-go" type="submit">CREA LA LISTA</button>
         </form>
@@ -108,7 +140,18 @@
           <div class="cabinet-edge" aria-hidden="true"></div>
           <div class="cabinet-snow" aria-hidden="true">
             <div class="cabinet-flurries"></div>
-            <div class="cabinet-snowcap"></div>
+            <div class="cabinet-snowcap">
+              <svg viewBox="0 0 640 30" preserveAspectRatio="none" focusable="false">
+                <defs>
+                  <linearGradient id="snowcap-shade" x2="0" y2="100%">
+                    <stop stop-color="#fff"/>
+                    <stop offset=".47" stop-color="#f8fbff"/>
+                    <stop offset="1" stop-color="#d2dfec"/>
+                  </linearGradient>
+                </defs>
+                <path fill="url(#snowcap-shade)" d="M1 17C3 12 20 9 44 10C76 11 89 3 127 3C167 2 185 9 220 9C244 9 257 5 282 6C306 7 333 11 357 8C382 4 397 0 429 2C463 2 480 9 509 9C534 9 552 5 574 7C608 8 635 12 639 18C641 23 622 25 598 25C557 24 537 27 505 27C472 28 451 24 418 25C378 25 366 29 330 29C290 30 277 26 244 26C211 25 191 29 156 28C120 28 104 25 79 25C53 24 37 26 17 24C7 23 0 21 1 17Z"/>
+              </svg>
+            </div>
             <div id="snowman" class="snowman">
               <span class="snowman-figure">
                 <i class="snowman-boot"></i><i class="snowman-boot"></i>
@@ -132,7 +175,7 @@
               </div>
               <div id="shot-award" class="shot-award" aria-hidden="true" hidden></div>
               <div id="bonus-transition" class="bonus-transition" aria-hidden="true" hidden></div>
-              <article class="receipt" id="receipt" aria-label="Scontrino del regalo" hidden></article>
+              <article class="gift-result" id="receipt" aria-label="Il tuo Secret Santa" hidden></article>
             </div>
             <div class="deck">
               <div class="status" id="status" role="status">Apertura della slot…</div>
@@ -165,8 +208,9 @@
               <button type="button" id="change-player" class="change-player" hidden></button>
             </div>
             <div class="meter" id="meter" hidden>
-              <span class="shot-meter" id="shot-meter">Shottini <strong id="shots">0</strong></span>
-              <span id="turns" class="turns">0 / 20 GIRI</span>
+              <span class="meter-item shot-meter" id="shot-meter"><span>Shottini</span><strong id="shots">0</strong></span>
+              <span class="meter-item meter-balance" role="status"><span>Saldo</span><strong id="credit-balance"></strong></span>
+              <span class="meter-item"><span>Bet</span><strong id="credit-bet"></strong></span>
             </div>
           </div>
           <div class="lever" aria-hidden="true"><span></span></div>

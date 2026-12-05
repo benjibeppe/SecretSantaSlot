@@ -12,3 +12,5 @@ export function showFieldError(id, message) {
   error.textContent = message;
   error.hidden = !message;
 }
+
+export const compareNames = new Intl.Collator('it', { sensitivity: 'accent' }).compare;

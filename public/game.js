@@ -1,4 +1,8 @@
 export const LIMIT = { base: 20, bonus: 10 };
+export const CREDITS = { opening: 200, bet: 5 };
+export function creditBalance(baseCount = 0, bonusCount = 0) {
+  return CREDITS.opening - CREDITS.bet * (baseCount + bonusCount);
+}
 export const normalizeName = name => name.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase('it-IT');
 // Keep the stored symbol id so existing spins retain their result.
 export const BONUS_SYMBOL = 'campanello';
@@ -56,16 +60,66 @@ export function randomInt(max) {
   return values[0] % max;
 }
 
-export function assignment(ids) {
-  let shuffled;
-  do {
-    shuffled = [...ids];
-    for (let i = shuffled.length - 1; i > 0; i--) {
-      const j = randomInt(i + 1);
-      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+function shuffled(values) {
+  const result = [...values];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
+
+export function assignment(ids, exclusions = []) {
+  if (ids.length === 1) return null;
+  if (!exclusions.length) {
+    let recipients;
+    do recipients = shuffled(ids);
+    while (recipients.some((id, i) => id === ids[i]));
+    return recipients;
+  }
+
+  return matchAssignment(ids, exclusions, shuffled).matches;
+}
+
+export function exclusionConflict(ids, exclusions) {
+  if (ids.length < 2 || !exclusions.length) return null;
+  return matchAssignment(ids, exclusions, values => values).conflict;
+}
+
+function matchAssignment(ids, exclusions, order) {
+  const forbidden = new Map(ids.map(id => [id, new Set([id])]));
+  for (const [giver, recipient] of exclusions) forbidden.get(giver).add(recipient);
+  const choices = new Map(ids.map(id => [id, order(ids.filter(recipient => !forbidden.get(id).has(recipient)))]));
+  const owner = new Map();
+  const recipientOf = new Map();
+  for (const giver of order(ids)) {
+    const queue = [giver];
+    const previous = new Map();
+    let available;
+    // Search for a free recipient, following existing matches that can be reassigned.
+    for (let i = 0; i < queue.length && available === undefined; i++) {
+      for (const recipient of choices.get(queue[i])) {
+        if (previous.has(recipient)) continue;
+        previous.set(recipient, queue[i]);
+        if (!owner.has(recipient)) {
+          available = recipient;
+          break;
+        }
+        queue.push(owner.get(recipient));
+      }
     }
-  } while (shuffled.some((id, i) => id === ids[i]));
-  return shuffled;
+    if (available === undefined) {
+      return { matches: null, conflict: { givers: queue, recipients: [...previous.keys()] } };
+    }
+    while (available !== undefined) {
+      const current = previous.get(available);
+      owner.set(available, current);
+      const oldRecipient = recipientOf.get(current);
+      recipientOf.set(current, available);
+      available = oldRecipient;
+    }
+  }
+  return { matches: ids.map(id => recipientOf.get(id)), conflict: null };
 }
 
 export const randomPlan = () => ({

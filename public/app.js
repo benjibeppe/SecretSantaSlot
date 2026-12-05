@@ -1,17 +1,22 @@
-import { $, element, showFieldError } from './dom.js?v=riordino';
-import { setupGroupCreation } from './group-creation.js?v=riordino';
-import { startAdmin } from './organizer.js?v=riordino';
+import { $, compareNames, element, showFieldError } from './dom.js?v=ordine-nomi';
+import { setupGroupCreation } from './group-creation.js?v=layout-partecipanti';
 import {
-  LIMIT, BONUS_SYMBOL, REELS, PAYOUT_LINES, symbols, randomInt, randomPlan, replaySpin, resultFor, reelGrid,
-} from './game.js?v=conteggio-nomi';
+  CREDITS, creditBalance, BONUS_SYMBOL, REELS, PAYOUT_LINES, symbols, randomInt, randomPlan, replaySpin, resultFor, reelGrid,
+} from './game.js?v=saldo-bet';
 import {
   setAudioMuted, unlockAudio, startSound, endSpinSound, stopSound, tickSound, bonusChime, bonusOpeningSound, winSound,
-  missSound, payoutSound, setMusicScene, bonusSuspenseSound, playSantaLaugh, slotEntrySound, playMusic,
-} from './audio.js?v=riordino';
+  missSound, payoutSound, bonusSuspenseSound, playSantaLaugh, slotEntrySound, playMusic, interruptEffects,
+} from './audio.js?v=note-slot';
 
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const delay = ms => new Promise(resolve => setTimeout(resolve, motion.matches ? 0 : ms));
 const url = new URL(location.href);
+function timedSignal(ms, signal) {
+  const timeout = AbortSignal.timeout?.(ms);
+  if (!signal || !timeout) return signal || timeout;
+  return AbortSignal.any?.([signal, timeout]) || timeout;
+}
+
 let invite = url.pathname === '/gioca' ? url.hash.slice(1) : '';
 let groupCode = '';
 const playerHeaders = () => invite ? { Authorization: 'Bearer ' + invite } : {};
@@ -46,13 +51,19 @@ setAudioMuted(mutedPreview);
 
 const cabinet = $('cabinet');
 const snowman = $('snowman');
-let snowmanPosition = 18;
+const snowcap = cabinet.querySelector('.cabinet-snowcap');
+const snowmanStart = 21;
+let snowmanPosition = snowmanStart;
+let snowmanWalk;
 const playerPicker = $('player-picker');
 const playerChoicesPanel = $('player-choices-panel');
 const playerChoices = $('player-choices');
 cabinet.classList.toggle('sync-bonus', typeof globalThis.CSS?.registerProperty === 'function');
 const play = $('play');
 const replayPlay = $('replay-play');
+const creditDisplay = $('credit-balance');
+const formatCredits = new Intl.NumberFormat('it-IT');
+$('credit-bet').textContent = formatCredits.format(CREDITS.bet);
 const idleArrowPeriod = 5500;
 const arrowRotation = play.querySelector('.spin-arrows').animate?.([
   { transform: 'rotate(0turn)' },
@@ -76,6 +87,7 @@ const reels = Array.from({ length: REELS }, () => {
 });
 const initial = ['birra', 'tortellino', BONUS_SYMBOL];
 const photoLoads = new Map();
+const faceIndexes = new WeakMap();
 let busy = false;
 let actionDone;
 let requestQuickStop;
@@ -85,25 +97,54 @@ let trial;
 let replay;
 let preparedSpin;
 
+function snowWalkLimits(width, footprint) {
+  const edge = snowcap.offsetLeft + footprint / 2 + 8;
+  return [
+    Math.ceil(100 * edge / width),
+    Math.floor(100 * (snowcap.offsetLeft + snowcap.offsetWidth - footprint / 2 - 8) / width),
+  ];
+}
+
 function moveSnowman() {
-  if (motion.matches) return;
-  const leftEdge = 14;
-  const rightEdge = 86;
+  if (motion.matches || !snowman.animate) return;
+  const width = snowman.parentElement.clientWidth;
+  if (!width) return;
+  const left = snowmanWalk ? getComputedStyle(snowman).left : '';
+  const offset = Number.parseFloat(left);
+  const current = Number.isFinite(offset)
+    ? (left.endsWith('%') ? offset : 100 * offset / width) : snowmanPosition;
+  const from = Math.round(current);
+  const [leftEdge, rightEdge] = snowWalkLimits(width, snowman.offsetWidth);
   const minStep = 10;
-  const leftStops = Math.max(0, snowmanPosition - leftEdge - minStep + 1);
-  const rightStops = Math.max(0, rightEdge - snowmanPosition - minStep + 1);
+  const firstRightStop = Math.max(leftEdge, from + minStep);
+  const leftStops = Math.max(0, Math.min(rightEdge, from - minStep) - leftEdge + 1);
+  const rightStops = Math.max(0, rightEdge - firstRightStop + 1);
+  if (!leftStops && !rightStops) return;
   const pick = randomInt(leftStops + rightStops);
-  const next = pick < leftStops ? leftEdge + pick : snowmanPosition + minStep + pick - leftStops;
-  const distance = Math.abs(next - snowmanPosition);
+  const next = pick < leftStops ? leftEdge + pick : firstRightStop + pick - leftStops;
+  const distance = Math.abs(next - current);
+  snowmanWalk?.cancel();
   snowman.style.setProperty('--snowman-position', next + '%');
-  snowman.style.setProperty('--snowman-walk-time', (310 + distance * 8 + randomInt(210)) + 'ms');
-  snowman.classList.toggle('faces-left', next < snowmanPosition);
+  snowman.classList.remove('quick-walk');
+  snowman.classList.toggle('faces-left', next < current);
   snowman.classList.add('walking');
+  const walk = snowman.animate([{ left: current + '%' }, { left: next + '%' }], {
+    duration: 650 + distance * 19 + randomInt(210), easing: 'ease-in-out',
+  });
+  walk.onfinish = () => {
+    if (snowmanWalk !== walk) return;
+    snowmanWalk = null;
+    snowman.classList.remove('walking', 'quick-walk');
+  };
+  snowmanWalk = walk;
   snowmanPosition = next;
 }
-snowman.addEventListener('transitionend', event => {
-  if (event.target === snowman && event.propertyName === 'left') snowman.classList.remove('walking');
-});
+
+function hurrySnowman() {
+  if (!snowmanWalk) return;
+  snowmanWalk.updatePlaybackRate(2.4);
+  snowman.classList.add('quick-walk');
+}
 
 function cheerSnowman() {
   if (motion.matches) return;
@@ -121,7 +162,7 @@ function spinNumber(state) {
 function warmSpin(state) {
   if (trial || replay || !['base', 'bonus'].includes(state.phase)) return;
   if (preparedSpin?.state === state) return preparedSpin;
-  const preparation = { state, pending: true };
+  const preparation = { state };
   preparedSpin = preparation;
   void api('game/prepare', {
     data: { phase: state.phase, number: spinNumber(state) }, signal: AbortSignal.timeout?.(8000),
@@ -129,9 +170,6 @@ function warmSpin(state) {
     preparation.result = result;
   }).catch(() => {
     // SPIN can retry the same turn through the usual endpoint.
-  }).finally(() => {
-    preparation.pending = false;
-    if (preparedSpin === preparation && game === state && !busy) play.disabled = false;
   });
   return preparation;
 }
@@ -171,7 +209,7 @@ function updatePlayerOptions(options) {
   const field = $('player-name');
   const focused = playerChoices.contains(document.activeElement) ? document.activeElement.value : null;
   if (!options.names.includes(field.value)) field.value = '';
-  playerChoices.replaceChildren(...options.names.map(name => {
+  playerChoices.replaceChildren(...[...options.names].sort(compareNames).map(name => {
     const item = element('button', 'player-choice', name);
     item.type = 'button';
     item.value = name;
@@ -251,16 +289,24 @@ function loadPhoto(face, image) {
 }
 
 function preloadFaces() {
-  for (const face of game.faces || []) if (face.photo) void loadPhoto(face);
+  for (const face of game.faces?.slice(0, 6) || []) if (face.photo) void loadPhoto(face);
 }
 
 const legacySymbols = { albero: 'canna', regalo: 'cola', festa: 'cola' };
 
+function findFace(id) {
+  if (!game.faces) return;
+  let index = faceIndexes.get(game.faces);
+  if (!index) {
+    index = new Map(game.faces.map(face => [face.id, face]));
+    faceIndexes.set(game.faces, index);
+  }
+  return index.get(id);
+}
+
 function symbol(cell, phase, extra = '') {
   if (phase === 'base' && Object.hasOwn(legacySymbols, cell)) cell = legacySymbols[cell];
-  const face = phase === 'bonus'
-    ? game.faces?.find(candidate => candidate.id === cell)
-    : symbolMap.get(cell);
+  const face = phase === 'bonus' ? findFace(cell) : symbolMap.get(cell);
   const node = element('div', ['symbol', cell === BONUS_SYMBOL ? 'bonus-symbol' : '', extra].filter(Boolean).join(' '));
   node.setAttribute('role', 'img');
   node.setAttribute('aria-label', face?.name || (cell === 'pillola' ? 'Pillola' : 'Fiocco di neve'));
@@ -332,55 +378,45 @@ const labels = {
   base: [bonusInstruction, 'SPIN'],
   trigger: ['Tre Babbi Natale! Hai sbloccato il Bonus.', 'ENTRA NEL BONUS'],
   bonus: ['Trova tre facce uguali per scoprire il tuo Secret Santa.', 'SPIN'],
-  done: ['Tieni lo scontrino per te.', ''],
+  done: ['Tieni il nome per te.', ''],
   failed: ['La slot non è disponibile.', 'RIPROVA'],
 };
 
 function showReceipt() {
   const receipt = $('receipt');
-  const winner = game.faces.find(face => face.id === game.receipt?.id);
+  const winner = findFace(game.receipt?.id);
   receipt.hidden = !winner;
   if (!winner) return;
   const date = game.receipt.date &&
     new Intl.DateTimeFormat('it-IT', { dateStyle: 'long', timeZone: 'UTC' })
       .format(new Date(game.receipt.date + 'T12:00:00Z'));
-  const identity = element('div', 'receipt-identity');
+  const identity = element('div', 'gift-identity');
   identity.append(
-    element('span', 'receipt-label', 'Il tuo regalo è per'),
-    element('strong', 'receipt-name', winner.name),
+    element('h2', 'gift-label', 'Il tuo regalo è per'),
+    element('strong', 'gift-name', winner.name),
   );
   const details = [game.receipt.budget, date].filter(Boolean);
-  if (details.length) identity.append(element('div', 'receipt-details', details.join(' • ')));
-  const portrait = element('div', 'receipt-portrait');
+  if (details.length) identity.append(element('div', 'gift-details', details.join(' • ')));
+  const portrait = element('div', 'gift-portrait');
   portrait.setAttribute('aria-hidden', 'true');
-  portrait.append(symbol(winner.id, 'bonus', 'receipt-image'));
-  const recipient = element('div', 'receipt-recipient');
+  portrait.append(symbol(winner.id, 'bonus', 'gift-portrait-image'));
+  const recipient = element('div', 'gift-recipient');
   recipient.append(portrait, identity);
   const count = game.shots || 0;
-  const footer = element('div', 'receipt-shots');
+  const footer = element('div', 'gift-shots');
   const sentence = element('p');
   sentence.append('Dovrai bere ', element('strong', '', shotLabel(count)), ' durante la cena.');
   const icon = element('span', 'shot-glass');
   icon.setAttribute('aria-hidden', 'true');
   footer.append(icon, sentence);
-  receipt.replaceChildren(element('small', 'receipt-kicker', 'SCONTRINO DEL REGALO'), recipient, footer);
+  receipt.replaceChildren(recipient, footer);
 }
 
 const shotLabel = count => count === 1 ? '1 shottino' : count + ' shottini';
 
-function syncMusicScene() {
-  const { phase } = game;
-  if (!$('startup').hidden || phase === 'loading' || phase === 'identify') {
-    setMusicScene('intro');
-  } else {
-    setMusicScene(phase === 'bonus' || phase === 'done' ? 'bonus' : 'base');
-  }
-}
-
 function render() {
   const { phase, last, name, faces } = game;
   const bonus = phase === 'bonus' || phase === 'done';
-  syncMusicScene();
   const [status, action] = labels[phase];
   const active = ['base', 'trigger', 'bonus', 'done'].includes(phase);
   cabinet.classList.toggle('bonus', bonus);
@@ -398,7 +434,8 @@ function render() {
   if (action === 'SPIN') play.setAttribute('aria-keyshortcuts', 'Space');
   else play.removeAttribute('aria-keyshortcuts');
   play.hidden = !action;
-  play.disabled = busy || Boolean(warmSpin(game)?.pending);
+  play.disabled = busy;
+  warmSpin(game);
   replayPlay.hidden = phase !== 'done';
   replayPlay.disabled = busy;
   const change = $('change-player');
@@ -409,7 +446,7 @@ function render() {
   $('reel-frame').hidden = !active;
   $('meter').hidden = !active;
   $('shots').textContent = game.shots || 0;
-  updateTurns(bonus ? 'bonus' : 'base', (bonus ? game.bonusCount : game.baseCount) || 0);
+  updateBalance(game);
   const reelPhase = bonus ? 'bonus' : 'base';
   const pool = bonus ? faces.map(face => face.id) : [...symbolMap.keys()];
   const display = last?.phase === reelPhase ? last : {
@@ -426,17 +463,28 @@ function render() {
   else $('receipt').hidden = true;
 }
 
-function updateTurns(phase, number) {
-  $('turns').textContent = number + ' / ' + LIMIT[phase] + ' GIRI';
+function updateBalance({ baseCount, bonusCount }, animate = false) {
+  const value = formatCredits.format(creditBalance(baseCount, bonusCount));
+  if (creditDisplay.textContent === value) return;
+  creditDisplay.textContent = value;
+  if (animate && !motion.matches) {
+    creditDisplay.animate?.([{ opacity: .48 }, { opacity: 1 }], { duration: 230, easing: 'ease-out' });
+  }
 }
 
 function showPayout(lines, animate = false) {
   const overlay = $('payout-lines');
-  overlay.replaceChildren();
-  overlay.classList.toggle('tracing', animate);
+  const key = lines.join(',');
+  const redraw = animate || overlay.dataset.lines !== key;
+  if (redraw) {
+    overlay.dataset.lines = key;
+    overlay.replaceChildren();
+    overlay.classList.toggle('tracing', animate);
+  }
   for (const index of lines) {
     const rows = PAYOUT_LINES[index];
     rows.forEach((row, column) => reels[column].track.children[row].classList.add('paid-tile'));
+    if (!redraw) continue;
     const y = x => 50 + 100 * rows[0] + (x - 50) * (rows[2] - rows[0]) / 2;
     const points = `12,${y(12)} 288,${y(288)}`;
     for (const style of ['payline-edge', 'payline-core']) {
@@ -448,7 +496,16 @@ function showPayout(lines, animate = false) {
   }
 }
 
+let shotAwardTimer;
+
+function clearShotAward() {
+  clearTimeout(shotAwardTimer);
+  $('shot-award').hidden = true;
+  $('shot-meter').classList.remove('paid');
+}
+
 function showShotAward(count) {
+  clearShotAward();
   const award = $('shot-award');
   const glasses = element('div', 'award-glasses');
   for (let i = 0; i < count; i++) {
@@ -460,6 +517,8 @@ function showShotAward(count) {
   label.append(element('strong', '', '+' + count), element('span', '', count === 1 ? 'SHOTTINO' : 'SHOTTINI'));
   award.replaceChildren(glasses, label);
   award.hidden = false;
+  $('shot-meter').classList.add('paid');
+  shotAwardTimer = setTimeout(clearShotAward, 1160);
 }
 
 function celebration() {
@@ -503,18 +562,30 @@ function rollReel({ reel, track }, pool, phase, index) {
   let distance = 0;
   let rowIndex = 0;
   const rows = track.childElementCount;
+  const parkedTiles = new Map();
+  let parkedCount = 0;
+  let bonusTiles = [...track.children].filter(node => node.dataset.cell === BONUS_SYMBOL).length;
   let speed = .003;
   let cruise = (rows === 1 ? .009 : .015) + index * .0007;
   let brake;
 
-  function append(cell) {
-    const next = tile(cell, phase);
+  function prepend(cell) {
+    const key = cell ?? '';
+    const stack = parkedTiles.get(key);
+    const parked = stack?.pop();
+    const next = parked || tile(cell, phase);
+    if (parked) {
+      parkedCount--;
+      if (!stack.length) parkedTiles.delete(key);
+    }
+    next.classList.remove('matched', 'paid-tile');
     next.setAttribute('aria-hidden', 'true');
-    track.append(next);
+    if (key === BONUS_SYMBOL) bonusTiles++;
+    track.prepend(next);
   }
 
   function nextRandom() {
-    return pick(track.querySelector('.bonus-symbol') ? ordinary : pool);
+    return pick(bonusTiles ? ordinary : pool);
   }
 
   function tick(now) {
@@ -531,19 +602,30 @@ function rollReel({ reel, track }, pool, phase, index) {
       distance += speed * elapsed;
     }
 
+    const crossedRow = rowIndex < Math.floor(distance);
     while (rowIndex < Math.floor(distance)) {
-      track.firstElementChild.remove();
-      append(brake ? brake.queue.shift() : nextRandom());
+      const departed = track.lastElementChild;
+      const key = departed.dataset.cell;
+      departed.remove();
+      if (key === BONUS_SYMBOL) bonusTiles--;
+      if (parkedCount < 16) {
+        const stack = parkedTiles.get(key);
+        if (stack) stack.push(departed);
+        else parkedTiles.set(key, [departed]);
+        parkedCount++;
+      }
+      prepend(brake ? brake.queue.shift() : nextRandom());
       rowIndex++;
-      if (index === 0 || cruise < .01) playSpinSound(tickSound);
     }
-    track.style.transform = `translate3d(0, ${(rowIndex - distance) * 100 / (rows + 1)}%, 0)`;
+    if (crossedRow && (index === 0 || cruise < .01)) playSpinSound(tickSound);
+    track.style.transform = `translate3d(0, ${(distance - rowIndex - 1) * 100 / (rows + 1)}%, 0)`;
     if (progress === 1) brake.resolve();
     else frame = requestAnimationFrame(tick);
   }
 
   track.setAttribute('aria-hidden', 'true');
-  append(nextRandom());
+  prepend(nextRandom());
+  track.style.transform = `translate3d(0, ${-100 / (rows + 1)}%, 0)`;
   reel.classList.add('spinning');
   frame = requestAnimationFrame(tick);
 
@@ -555,7 +637,7 @@ function rollReel({ reel, track }, pool, phase, index) {
     settle(cells) {
       return new Promise(resolve => {
         // Clear all visible cells before the final result enters the strip.
-        const queue = [...Array.from({ length: rows }, () => pick(ordinary)), ...cells, pick(ordinary)];
+        const queue = [...Array.from({ length: rows }, () => pick(ordinary)), ...[...cells].reverse(), pick(ordinary)];
         const duration = reel.classList.contains('hesitating') ? (rows === 1 ? 690 : 1160) : (rows === 1 ? 495 : 670);
         const to = rowIndex + queue.length;
         brake = {
@@ -571,6 +653,7 @@ function rollReel({ reel, track }, pool, phase, index) {
       cancelAnimationFrame(frame);
       brake?.resolve();
       brake = undefined;
+      if (track.childElementCount > rows) track.firstElementChild.remove();
       track.style.removeProperty('transform');
       track.removeAttribute('aria-hidden');
       reel.classList.remove('spinning', 'hesitating');
@@ -582,6 +665,9 @@ async function spin() {
   const { phase } = game;
   const number = spinNumber(game);
   const pool = phase === 'bonus' ? game.faces.map(face => face.id) : [...symbolMap.keys()];
+  playSpinSound(interruptEffects);
+  clearShotAward();
+  moveSnowman();
   $('reels').setAttribute('aria-busy', 'true');
   let rollers = [];
   let quick = false;
@@ -594,6 +680,7 @@ async function spin() {
       resolve();
       playSpinSound(endSpinSound);
       arrowRotation?.updatePlaybackRate(1);
+      hurrySnowman();
       cabinet.classList.remove('bonus-suspense');
       $('status').textContent = 'Stop rapido…';
     };
@@ -611,6 +698,17 @@ async function spin() {
   }
 
   try {
+    const startedAt = performance.now();
+    cabinet.classList.add('running');
+    showPayout([]);
+    $('reels').querySelectorAll('.paid-tile').forEach(tile => tile.classList.remove('paid-tile'));
+    $('status').textContent = 'I rulli stanno girando…';
+    if (!motion.matches) {
+      rollers = reels.map((column, index) => rollReel(column, pool, phase, index));
+      arrowRotation?.updatePlaybackRate(idleArrowPeriod / 850);
+    }
+    playSpinSound(startSound);
+
     const recorded = replay ? replaySpin(game, replay) : trial ? trialSpin(phase, number) : null;
     const confirmation = recorded ? Promise.resolve(recorded) : api('game/spin', {
       data: { phase, number }, signal: AbortSignal.timeout?.(8000),
@@ -620,31 +718,18 @@ async function spin() {
     }, error => ({ error }));
     let result = recorded?.result || (preparedSpin?.state === game ? preparedSpin.result : undefined);
     if (!result) {
-      $('status').textContent = 'Preparazione del giro…';
       const { result: confirmed, error } = await confirmation;
       if (error) throw error;
       result = confirmed;
     }
 
-    cabinet.classList.add('running');
-    moveSnowman();
-    showPayout([]);
-    $('reels').querySelectorAll('.paid-tile').forEach(tile => tile.classList.remove('paid-tile'));
-    if (!quick) {
-      $('status').textContent = 'I rulli stanno girando…';
-      if (!motion.matches) {
-        rollers = reels.map((column, index) => rollReel(column, pool, phase, index));
-        arrowRotation?.updatePlaybackRate(idleArrowPeriod / 850);
-      }
-      playSpinSound(startSound);
-    }
     const board = displayBoard(result, pool, number);
     const twoSantas = phase === 'base' && board.slice(0, 2).every(column => column.includes(BONUS_SYMBOL));
     const twoFaces = phase === 'bonus' && board[0].some((cell, row) => cell === board[1][row]);
     const payouts = result.payouts || [];
     const trigger = phase === 'base' && board.every(column => column.includes(BONUS_SYMBOL));
     const won = phase === 'bonus' && result.cells.every(cell => cell === result.cells[0]);
-    await waitForReel(420);
+    await waitForReel(Math.max(0, 420 - (performance.now() - startedAt)));
 
     const remaining = new Set(reels.keys());
     function landColumn(index) {
@@ -678,7 +763,10 @@ async function spin() {
       await Promise.all(reels.map((_, index) => stopColumn(index, 150 * index)));
     }
     if (quick) for (const index of remaining) landColumn(index);
-    updateTurns(phase, number);
+    updateBalance({
+      baseCount: phase === 'base' ? number : game.baseCount,
+      bonusCount: phase === 'bonus' ? number : game.bonusCount,
+    }, true);
     lockSpinButton();
 
     const response = await confirmation;
@@ -690,11 +778,6 @@ async function spin() {
       showShotAward(payouts.length);
       $('status').textContent = 'Vincita! +' + shotLabel(payouts.length) + '.';
       playSpinSound(payoutSound);
-      await delay(595);
-      $('shots').textContent = response.state.shots;
-      $('shot-meter').classList.add('paid');
-      await delay(565);
-      $('shot-award').hidden = true;
     }
 
     if (trigger || won) {
@@ -707,14 +790,11 @@ async function spin() {
       await delay(trigger ? 1920 : 390);
     } else if (!payouts.length) {
       $('status').textContent = 'Giro a vuoto!';
-      if (quick) {
-        game = response.state;
-        return 'Giro a vuoto!';
-      }
-      await delay(playSpinSound(missSound));
+      if (!quick) playSpinSound(missSound);
     }
     game = response.state;
     if (game.phase === 'trigger') preloadFaces();
+    if (!trigger && !won) return payouts.length ? 'Vincita! +' + shotLabel(payouts.length) + '.' : 'Giro a vuoto!';
   } catch (error) {
     if (error.name === 'TimeoutError') throw new Error('Risultato in ritardo. Premi SPIN per riprovare.');
     throw error;
@@ -724,13 +804,12 @@ async function spin() {
     cabinet.classList.remove('running', 'bonus-celebrating', 'bonus-suspense');
     $('bonus-burst').hidden = true;
     $('burst-sparks').replaceChildren();
-    $('shot-award').hidden = true;
-    $('shot-meter').classList.remove('paid');
     $('reels').removeAttribute('aria-busy');
   }
 }
 
 async function enter() {
+  clearShotAward();
   const next = trial || replay ? { ...game, phase: 'bonus' } : await api('game/enter', { post: true });
   const winners = reels.map(({ track }) => track.querySelector('.bonus-symbol'));
   if (motion.matches || !cabinet.animate || winners.some(winner => !winner)) {
@@ -858,6 +937,7 @@ play.addEventListener('click', activatePlay);
 
 replayPlay.addEventListener('click', () => gameAction(async () => {
   void unlockAudio();
+  playSpinSound(interruptEffects);
   replay ??= trial ? { ...trial.rounds, final: game } : await api('game/replay');
   game = { ...replay.final, phase: 'base', baseCount: 0, bonusCount: 0, shots: 0, last: null, receipt: null };
   requestAnimationFrame(() => play.focus({ preventScroll: true }));
@@ -1035,7 +1115,7 @@ $('change-player').addEventListener('click', () => gameAction(async () => {
 }));
 
 async function prepareSlot(navigation) {
-  const signal = AbortSignal.timeout?.(3300);
+  const signal = timedSignal(3300, navigation);
   const [choices, current] = await Promise.allSettled([
     api('game/options', { player: false, signal }),
     api('game', { signal }),
@@ -1076,10 +1156,14 @@ function startupUrl(path, code = '', preview = mutedPreview) {
 let namesRequest;
 function refreshGroupNames() {
   const code = groupCode;
-  namesRequest ??= api('game/options', { player: false, signal: AbortSignal.timeout?.(3300) })
-    .then(options => { if (groupCode === code) updatePlayerOptions(options); })
-    .finally(() => { namesRequest = null; });
-  return namesRequest;
+  if (namesRequest?.code === code) return namesRequest.promise;
+  const controller = new AbortController();
+  const pending = { code, controller };
+  namesRequest = pending;
+  pending.promise = api('game/options', { player: false, signal: timedSignal(3300, controller.signal) })
+    .then(options => { if (namesRequest === pending && groupCode === code) updatePlayerOptions(options); })
+    .finally(() => { if (namesRequest === pending) namesRequest = null; });
+  return pending.promise;
 }
 
 function mountStartupReels() {
@@ -1145,6 +1229,7 @@ async function finishStartup(loader, signal) {
   signal.addEventListener('abort', () => cancelAnimationFrame(frame), { once: true });
   await new Promise(resolve => setTimeout(resolve, duration - reveal));
   cancelAnimationFrame(frame);
+  if (signal.aborted) return;
   await slot;
   if (signal.aborted) return;
   progress(100);
@@ -1155,7 +1240,6 @@ async function finishStartup(loader, signal) {
   const header = document.querySelector('.top');
   header.inert = false;
   $('main').inert = false;
-  syncMusicScene();
   if (game.phase === 'identify' && !playerPicker.disabled) playerPicker.focus({ preventScroll: true });
 }
 
@@ -1180,6 +1264,9 @@ function openSlot() {
   function showRoute(animate = false) {
     navigation?.abort();
     validating?.abort();
+    namesRequest?.controller.abort();
+    namesRequest = null;
+    clearShotAward();
     navigation = new AbortController();
     const current = new URL(location.href);
     const create = current.pathname === '/crea';
@@ -1207,7 +1294,6 @@ function openSlot() {
     $('main').inert = true;
     header.hidden = !loading;
     $('game-layout').hidden = !loading;
-    syncMusicScene();
     loader.scrollTop = 0;
     if (loading) {
       void finishStartup(loader, navigation.signal);
@@ -1260,8 +1346,7 @@ function openSlot() {
     validating = new AbortController();
     const { signal } = validating;
     try {
-      const requestSignal = AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(6000)]) : signal;
-      await api('game/options', { player: false, group: code, signal: requestSignal });
+      await api('game/options', { player: false, group: code, signal: timedSignal(6000, signal) });
       if (signal.aborted) return;
       history.replaceState(null, '', startupUrl('/partecipa', code));
       history.pushState({ slotStarted: true }, '', location.href);
@@ -1285,5 +1370,10 @@ function openSlot() {
 
 if (url.pathname === '/organizzatore') {
   document.querySelector('.top').hidden = false;
-  void startAdmin(api);
+  void import('./organizer.js?v=riordino')
+    .then(({ startAdmin }) => startAdmin(api))
+    .catch(() => {
+      $('admin').hidden = false;
+      $('admin-message').textContent = 'Impossibile aprire il pannello organizzatore. Ricarica la pagina per riprovare.';
+    });
 } else openSlot();

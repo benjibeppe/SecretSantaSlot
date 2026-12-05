@@ -15,14 +15,30 @@ const photos = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/avif']);
 const json = (body, status = 200) =>
   Response.json(body, { status, headers });
 
-function serveMusic(request, bytes, responseHeaders) {
-  const size = bytes.length;
+function binarySize(asset) {
+  const padding = asset.endsWith('==') ? 2 : asset.endsWith('=') ? 1 : 0;
+  return asset.length / 4 * 3 - padding;
+}
+
+function decodeBinary(asset, start = 0, end = binarySize(asset)) {
+  // Four base64 characters encode three bytes.
+  const source = atob(asset.slice(Math.floor(start / 3) * 4, Math.ceil(end / 3) * 4));
+  const bytes = new Uint8Array(end - start);
+  const offset = start % 3;
+  for (let i = 0; i < bytes.length; i++) bytes[i] = source.charCodeAt(offset + i);
+  return bytes;
+}
+
+function serveMusic(request, asset, responseHeaders) {
+  const size = binarySize(asset);
   responseHeaders['accept-ranges'] = 'bytes';
   responseHeaders['content-length'] = String(size);
   if (request.method === 'HEAD') return new Response(null, { headers: responseHeaders });
 
-  const range = /^bytes=(\d*)-(\d*)$/i.exec(request.headers.get('range') || '');
-  if (!range || !(range[1] || range[2])) return new Response(bytes, { headers: responseHeaders });
+  const ifRange = request.headers.get('if-range');
+  const range = !ifRange || ifRange === responseHeaders.etag
+    ? /^bytes=(\d*)-(\d*)$/i.exec(request.headers.get('range') || '') : null;
+  if (!range || !(range[1] || range[2])) return new Response(decodeBinary(asset), { headers: responseHeaders });
   const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
   const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
   if (start >= size || start > end) {
@@ -32,7 +48,7 @@ function serveMusic(request, bytes, responseHeaders) {
   }
   responseHeaders['content-range'] = `bytes ${start}-${end}/${size}`;
   responseHeaders['content-length'] = String(end - start + 1);
-  return new Response(bytes.subarray(start, end + 1), { status: 206, headers: responseHeaders });
+  return new Response(decodeBinary(asset, start, end + 1), { status: 206, headers: responseHeaders });
 }
 
 class RequestError extends Error {
@@ -121,7 +137,15 @@ async function createGroup(request, env) {
   requireThat(new Set(names.map(normalizeName)).size === names.length,
     409, 'Ogni partecipante deve avere un nome diverso. Cambia i nomi ripetuti.');
   const ids = names.map(() => crypto.randomUUID());
-  const recipients = assignment(ids);
+  const idByName = new Map(names.map((name, index) => [normalizeName(name), ids[index]]));
+  const exclusions = data.exclusions === undefined ? [] : data.exclusions;
+  requireThat(Array.isArray(exclusions) && exclusions.every(pair => Array.isArray(pair) && pair.length === 2
+    && pair.every(name => typeof name === 'string' && name.length <= 60 && idByName.has(normalizeName(name)))
+    && normalizeName(pair[0]) !== normalizeName(pair[1])),
+  400, 'Ogni esclusione deve indicare due partecipanti diversi della lista.');
+  const blocked = exclusions.map(pair => pair.map(name => idByName.get(normalizeName(name))));
+  const recipients = assignment(ids, blocked);
+  requireThat(recipients, 409, 'Con queste esclusioni il sorteggio non è possibile. Rimuovine almeno una e riprova.');
   const players = names.map((name, i) => ({
     id: ids[i], name, key: normalizeName(name), invite: token(), recipient: recipients[i], ...randomPlan(),
   }));
@@ -409,10 +433,18 @@ function serveAsset(request, path) {
   const asset = Object.hasOwn(ASSETS, file) && ASSETS[file];
   requireThat(asset, 404, 'Pagina non trovata.');
   const type = file.split('.').pop();
-  const body = ['webp', 'woff2', 'mp3'].includes(type) ? Uint8Array.from(atob(asset), character => character.charCodeAt(0)) : asset;
   const responseHeaders = { ...headers, 'content-type': types[type], 'cache-control': page ? 'no-store' : 'public,max-age=0,must-revalidate' };
-  if (type === 'mp3') return serveMusic(request, body, responseHeaders);
-  return new Response(request.method === 'HEAD' ? null : body, { headers: responseHeaders });
+  if (!page) {
+    const etag = ASSET_ETAGS[file];
+    responseHeaders.etag = etag;
+    const validators = request.headers.get('if-none-match')?.split(',') || [];
+    if (validators.some(value => value.trim() === '*' || value.trim().replace(/^W\//, '') === etag)) {
+      return new Response(null, { status: 304, headers: responseHeaders });
+    }
+  }
+  if (type === 'mp3') return serveMusic(request, asset, responseHeaders);
+  if (request.method === 'HEAD') return new Response(null, { headers: responseHeaders });
+  return new Response(['webp', 'woff2'].includes(type) ? decodeBinary(asset) : asset, { headers: responseHeaders });
 }
 
 export default {

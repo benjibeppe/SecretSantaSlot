@@ -2,15 +2,12 @@ let context;
 let effectsBus;
 let texture;
 let rolling;
+const activeEffects = new Map();
 const santaGreeting = { path: '/babbo-natale-oh-oh-oh.mp3?v=merry' };
-const sadTrombone = { path: '/sad-trombone.mp3' };
-const tracks = { intro: '/aura-intro.mp3?v=glory', base: '/ritmo-del-pratello.mp3', bonus: '/turbo-santa.mp3' };
 let music;
-let musicTrack;
 let duckTimer;
-let musicScene = 'intro';
 let muted = false;
-const volume = { effects: .82, music: .54 };
+const volume = { effects: .74, music: .67 };
 
 function initialize() {
   const Audio = globalThis.AudioContext || globalThis.webkitAudioContext;
@@ -41,7 +38,6 @@ export function unlockAudio() {
       if (!context) initialize();
       if (context) {
         preloadEffect(santaGreeting);
-        preloadEffect(sadTrombone);
       }
       if (context && context.state !== 'running') void context.resume().catch(() => {});
     } catch { /* The slot stays playable without effects. */ }
@@ -61,12 +57,6 @@ function preloadEffect(effect) {
     .catch(() => { effect.loading = undefined; });
 }
 
-export function setMusicScene(scene) {
-  if (scene === musicScene) return;
-  musicScene = scene;
-  if (music) void playMusic();
-}
-
 export async function playMusic() {
   if (muted) return false;
   try {
@@ -75,10 +65,9 @@ export async function playMusic() {
       music.preload = 'auto';
       music.loop = true;
       music.volume = volume.music;
-    }
-    if (musicTrack !== musicScene) {
-      musicTrack = musicScene;
-      music.src = tracks[musicScene];
+      music.src = '/caro-babbo-freestyle.mp3';
+    } else if (!music.paused) {
+      return true;
     }
     await music.play();
     return true;
@@ -87,11 +76,35 @@ export async function playMusic() {
   }
 }
 
-function duck(seconds) {
+function duck(seconds, factor = .60) {
   if (muted || !music || music.paused) return;
   clearTimeout(duckTimer);
-  music.volume = volume.music * .36;
+  music.volume = volume.music * factor;
   duckTimer = setTimeout(() => { music.volume = volume.music; }, seconds * 1000);
+}
+
+function trackEffect(source, gain) {
+  activeEffects.set(source, gain.gain);
+  source.addEventListener('ended', () => activeEffects.delete(source), { once: true });
+}
+
+export function interruptEffects() {
+  clearTimeout(duckTimer);
+  if (music) music.volume = volume.music;
+  if (!context) return;
+  const time = context.currentTime;
+  for (const [source, gain] of activeEffects) {
+    try {
+      if (gain.cancelAndHoldAtTime) gain.cancelAndHoldAtTime(time);
+      else gain.cancelScheduledValues(time);
+      gain.setTargetAtTime(0, time, .006);
+      source.stop(time + .03);
+    } catch {
+      source.disconnect();
+    }
+  }
+  activeEffects.clear();
+  rolling = null;
 }
 
 function tone(frequency, delay, duration, level, type = 'sine', ending = frequency) {
@@ -106,6 +119,7 @@ function tone(frequency, delay, duration, level, type = 'sine', ending = frequen
   envelope.gain.exponentialRampToValueAtTime(level, time + .009);
   envelope.gain.exponentialRampToValueAtTime(.0001, time + duration);
   oscillator.connect(envelope).connect(effectsBus);
+  trackEffect(oscillator, envelope);
   oscillator.start(time);
   oscillator.stop(time + duration);
 }
@@ -125,6 +139,7 @@ function noise(delay, duration, level, frequency, width = 1) {
   envelope.gain.exponentialRampToValueAtTime(level, time + Math.min(.035, duration / 3));
   envelope.gain.exponentialRampToValueAtTime(.0001, time + duration);
   source.connect(filter).connect(envelope).connect(effectsBus);
+  trackEffect(source, envelope);
   source.start(time, Math.random());
   source.stop(time + duration);
 }
@@ -148,6 +163,7 @@ export function startSound() {
   gain.gain.setValueAtTime(0, time);
   gain.gain.linearRampToValueAtTime(.095, time + .38);
   source.connect(filter).connect(gain).connect(effectsBus);
+  trackEffect(source, gain);
   source.start();
   rolling = { source, gain };
 }
@@ -185,47 +201,12 @@ export function bonusChime() {
   });
 }
 
-function shout() {
-  const start = context.currentTime + .06;
-  const voice = context.createOscillator();
-  const level = context.createGain();
-  voice.type = 'sawtooth';
-  voice.frequency.setValueAtTime(165, start);
-  voice.frequency.exponentialRampToValueAtTime(237, start + .08);
-  voice.frequency.exponentialRampToValueAtTime(181, start + .27);
-  voice.frequency.exponentialRampToValueAtTime(102, start + .43);
-  level.gain.setValueAtTime(.0001, start);
-  level.gain.exponentialRampToValueAtTime(.64, start + .04);
-  level.gain.setValueAtTime(.46, start + .24);
-  level.gain.exponentialRampToValueAtTime(.0001, start + .46);
-  for (const [frequency, strength] of [[790, .72], [1220, .48], [2620, .26]]) {
-    const formant = context.createBiquadFilter();
-    const mix = context.createGain();
-    formant.type = 'bandpass';
-    formant.frequency.value = frequency;
-    formant.Q.value = 3.8;
-    mix.gain.value = strength;
-    voice.connect(formant).connect(mix).connect(level);
-  }
-  level.connect(effectsBus);
-  noise(0, .105, .19, 3050, 1.15);
-  noise(.26, .24, .12, 1180, 1.15);
-  voice.start(start);
-  voice.stop(start + .46);
-}
-
-let playTromboneNext = true;
-
 export function missSound() {
-  const sample = playTromboneNext && sadTrombone.buffer;
-  playTromboneNext = !playTromboneNext;
-  const duration = sample ? sample.duration : .53;
-  if (!muted && context?.state === 'running') {
-    duck(duration);
-    if (sample) playEffect(sample);
-    else shout();
-  }
-  return duration * 1000;
+  [659.25, 523.25, 392].forEach((hz, index) => {
+    const delay = index * .07;
+    tone(hz, delay, .19, .09, 'triangle');
+    tone(hz * 2, delay, .11, .023);
+  });
 }
 
 export function bonusSuspenseSound() {
@@ -273,8 +254,10 @@ export function slotEntrySound() {
 
 function playEffect(buffer) {
   const source = context.createBufferSource();
+  const gain = context.createGain();
   source.buffer = buffer;
-  source.connect(effectsBus);
+  source.connect(gain).connect(effectsBus);
+  trackEffect(source, gain);
   source.start();
 }
 
