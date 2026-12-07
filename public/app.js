@@ -794,7 +794,7 @@ async function spin() {
       arrowRotation?.updatePlaybackRate(1);
       resolve();
       playSpinSound(interruptEffects);
-      if (!boardReady) rollers.forEach(roller => roller.slow(true));
+      if (!boardReady && phase === 'base') rollers.forEach(roller => roller.slow(true));
       hurrySnowman();
       cabinet.classList.remove('bonus-suspense');
       $('status').textContent = 'Stop rapido…';
@@ -846,7 +846,6 @@ async function spin() {
     const board = displayBoard(result, pool, number);
     boardReady = true;
     const twoSantas = phase === 'base' && board.slice(0, 2).every(column => column.includes(BONUS_SYMBOL));
-    const twoFaces = phase === 'bonus' && board[0][0] !== BONUS_FILLER && board[0][0] === board[1][0];
     const payouts = result.payouts || [];
     const trigger = phase === 'base' && board.every(column => column.includes(BONUS_SYMBOL));
     const won = phase === 'bonus' && result.cells[0] !== BONUS_FILLER && result.cells.every(cell => cell === result.cells[0]);
@@ -868,17 +867,15 @@ async function spin() {
       if (!quick) landColumn(index);
     }
 
-    if (!quick && (twoSantas || twoFaces)) {
+    if (!quick && twoSantas) {
       await Promise.all([stopColumn(0, 0), stopColumn(1, 150)]);
       if (!quick) {
-        $('status').textContent = twoSantas ? 'Due Babbi Natale… ne manca uno!' : 'Due facce uguali…';
-        if (twoSantas) {
-          cabinet.classList.add('bonus-suspense');
-          playSpinSound(bonusSuspenseSound);
-        }
+        $('status').textContent = 'Due Babbi Natale… ne manca uno!';
+        cabinet.classList.add('bonus-suspense');
+        playSpinSound(bonusSuspenseSound);
         rollers[2]?.slow();
       }
-      await stopColumn(2, twoSantas ? 730 : 300);
+      await stopColumn(2, 730);
       cabinet.classList.remove('bonus-suspense');
     } else if (!quick) {
       await Promise.all(reels.map((_, index) => stopColumn(index, 150 * index)));
@@ -1342,10 +1339,14 @@ function mountStartupReels() {
   }
   const startupReels = $('startup-reels');
   startupReels.setAttribute('aria-hidden', 'true');
-  startupReels.replaceChildren(...previews.map(([first, second, third]) => {
+  startupReels.replaceChildren(...previews.map((symbols, index) => {
     const reelWindow = element('div', 'startup-window');
     const strip = element('div', 'startup-strip');
-    for (const cell of [first, second, third, BONUS_SYMBOL, first]) {
+    const steps = 12 + index * 2;
+    const cells = Array.from({ length: steps }, (_, step) => symbols[step % symbols.length]);
+    cells.push(BONUS_SYMBOL);
+    strip.style.setProperty('--roll-start', 'calc(var(--loader-cell) * -' + steps + ')');
+    for (const cell of cells.reverse()) {
       const item = element('div', 'startup-cell');
       item.append(symbol(cell, 'base'));
       strip.append(item);
@@ -1368,6 +1369,15 @@ async function finishStartup(loader, signal) {
   const started = performance.now();
   const duration = 2500;
   const reveal = 420;
+  const rollTime = duration - reveal;
+  const reels = motion.matches ? [] : [...$('startup-reels').querySelectorAll('.startup-strip')].flatMap((strip, index) => {
+    const travel = strip.getBoundingClientRect().height - strip.firstElementChild.getBoundingClientRect().height;
+    const animation = strip.animate?.([
+      { transform: 'translateY(' + -travel + 'px)' },
+      { transform: 'translateY(0)' },
+    ], { duration: rollTime - (2 - index) * 270, easing: 'cubic-bezier(.25,.12,.32,1)', fill: 'both' });
+    return animation ? [animation] : [];
+  });
   let frame;
   let value = -1;
   function progress(next) {
@@ -1378,22 +1388,33 @@ async function finishStartup(loader, signal) {
     $('startup-fill').style.setProperty('--ready', String(value / 100));
   }
   function update(now) {
-    progress(Math.min(99, Math.max(0, Math.floor(100 * (now - started) / (duration - reveal)))));
-    frame = requestAnimationFrame(update);
+    progress(Math.min(99, Math.max(0, Math.floor(100 * (now - started) / rollTime))));
+    if (value < 99) frame = requestAnimationFrame(update);
+  }
+  function stopAnimation() {
+    cancelAnimationFrame(frame);
+    reels.forEach(animation => animation.cancel());
   }
   progress(0);
   frame = requestAnimationFrame(update);
-  signal.addEventListener('abort', () => cancelAnimationFrame(frame), { once: true });
-  await new Promise(resolve => setTimeout(resolve, duration - reveal));
-  cancelAnimationFrame(frame);
-  if (signal.aborted) return;
-  await slot;
-  if (signal.aborted) return;
-  progress(100);
-  loader.classList.add('ready');
-  await new Promise(resolve => setTimeout(resolve, reveal));
-  if (signal.aborted) return;
-  loader.hidden = true;
+  signal.addEventListener('abort', stopAnimation, { once: true });
+  try {
+    if (reels.length) await Promise.all(reels.map(animation => animation.finished.catch(() => {})));
+    else await new Promise(resolve => setTimeout(resolve, rollTime));
+    if (signal.aborted) return;
+    cancelAnimationFrame(frame);
+    progress(100);
+    loader.classList.add('landed');
+    await slot;
+    if (signal.aborted) return;
+    loader.classList.add('ready');
+    await new Promise(resolve => setTimeout(resolve, reveal));
+    if (signal.aborted) return;
+    loader.hidden = true;
+  } finally {
+    signal.removeEventListener('abort', stopAnimation);
+    stopAnimation();
+  }
   const header = document.querySelector('.top');
   header.inert = false;
   $('main').inert = false;
@@ -1436,7 +1457,7 @@ function openSlot() {
     groupCode = loading && join ? current.searchParams.get('codice') || '' : '';
     playerOptions = undefined;
     loader.hidden = false;
-    loader.classList.remove('ready');
+    loader.classList.remove('landed', 'ready');
     loader.classList.toggle('loading', loading);
     $('startup-marquee').hidden = !showGameEntry;
     $('startup-console').hidden = !showGameEntry;
