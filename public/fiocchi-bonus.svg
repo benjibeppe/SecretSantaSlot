@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="277" height="267" viewBox="0 0 277 267">
+  <defs>
+    <linearGradient id="ice" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#fff9e8"/>
+      <stop offset=".5" stop-color="#edfaff"/>
+      <stop offset="1" stop-color="#9ad7f6"/>
+    </linearGradient>
+    <g id="arm">
+      <path d="M0 0V-15 M-4-10L0-7L4-10 M-2.6-13L0-11L2.6-13"/>
+    </g>
+    <g id="crystal" fill="none" stroke="url(#ice)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <use href="#arm"/>
+      <use href="#arm" transform="rotate(60)"/>
+      <use href="#arm" transform="rotate(120)"/>
+      <use href="#arm" transform="rotate(180)"/>
+      <use href="#arm" transform="rotate(240)"/>
+      <use href="#arm" transform="rotate(300)"/>
+      <path d="M0-3.3L2.86-1.65V1.65L0 3.3L-2.86 1.65V-1.65Z"/>
+    </g>
+  </defs>
+  <use href="#crystal" transform="translate(24 193) rotate(12) scale(.31)" opacity=".72"/>
+  <use href="#crystal" transform="translate(61 38) rotate(-8) scale(.57)" opacity=".9"/>
+  <use href="#crystal" transform="translate(103 224) rotate(22) scale(.28)" opacity=".67"/>
+  <use href="#crystal" transform="translate(144 121) rotate(24) scale(.38)" opacity=".81"/>
+  <use href="#crystal" transform="translate(191 211) rotate(11) scale(.53)" opacity=".88"/>
+  <use href="#crystal" transform="translate(209 25) rotate(5) scale(.32)" opacity=".62"/>
+  <use href="#crystal" transform="translate(248 73) rotate(43) scale(.45)" opacity=".82"/>
+</svg>

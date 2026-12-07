@@ -28,6 +28,20 @@ export function localEnvironment(directory) {
     });
   }
 
+  const expiry = database.prepare("SELECT 1 FROM pragma_table_info('secret_santa_groups') WHERE name='expires_at'").get();
+  if (!expiry) {
+    inTransaction(database, () => {
+      database.exec(readFileSync(new URL('../drizzle/0002_group_retention.sql', import.meta.url), 'utf8'));
+    });
+  }
+
+  const budget = database.prepare("SELECT 1 FROM pragma_table_info('secret_santa_groups') WHERE name='budget'").get();
+  if (!budget) {
+    inTransaction(database, () => {
+      database.exec(readFileSync(new URL('../drizzle/0003_group_details.sql', import.meta.url), 'utf8'));
+    });
+  }
+
   const memory = new Map();
   const DB = {
     prepare(query) {

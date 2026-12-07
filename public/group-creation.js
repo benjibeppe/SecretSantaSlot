@@ -1,8 +1,18 @@
 import { $, compareNames, element, showFieldError } from './dom.js?v=ordine-nomi';
-import { exclusionConflict, normalizeName } from './game.js?v=esclusioni-editor';
+import { setupPortraitEditor } from './portrait-editor.js?v=mirino-fotocamera';
+import { exclusionConflict, MIN_GROUP_SIZE, normalizeName } from './game.js?v=gruppi-da-tre';
+import { setupGroupCalendar } from './group-calendar.js?v=data-breve';
 
 export function setupGroupCreation({ api, inviteUrl }) {
   const names = $('group-names');
+  const startup = $('startup');
+  const viewport = window.visualViewport;
+  const touchKeyboard = window.matchMedia('(pointer: coarse)');
+  const budget = $('group-budget');
+  const exchangeDate = $('group-exchange-date');
+  const exchangeToggle = $('group-exchange-toggle');
+  const exchangePanel = $('group-exchange');
+  const calendar = setupGroupCalendar(exchangeDate);
   const count = $('group-participant-count');
   const copyStatus = $('group-copy-status');
   const fallback = $('group-copy-fallback');
@@ -18,12 +28,16 @@ export function setupGroupCreation({ api, inviteUrl }) {
   const choices = $('group-exclusion-choices');
   const selected = $('group-exclusion-selected');
   const exclusions = [];
+  const portraits = new Map();
+  const editPortrait = setupPortraitEditor();
+  let photoPermission = false;
   let people = new Map();
   let editing = '';
   let rejected;
   let nextRowId = 0;
   let toastTimer;
   let copyAttempt = 0;
+  let nameScrollFrame = 0;
 
   const participantLabel = size => size === 1 ? '1 partecipante' : size + ' partecipanti';
 
@@ -32,12 +46,14 @@ export function setupGroupCreation({ api, inviteUrl }) {
     if (!last || last.value.trim()) addName();
     const groups = new Map();
     const rows = [...names.children].map((row, index) => {
-      const [number, field, remove, error] = row.children;
+      const [number, field, photo, remove, error] = row.children;
       const position = index + 1;
       number.textContent = position;
       field.setAttribute('aria-label', 'Nome alla riga ' + position);
       remove.setAttribute('aria-label', 'Rimuovi la riga ' + position);
       const value = field.value.trim();
+      photo.setAttribute('aria-label', (portraits.has(field.id) ? 'Modifica foto' : 'Aggiungi foto') + (value ? ' di ' + value : ''));
+      photo.hidden = !value;
       const key = normalizeName(value);
       if (key) {
         if (!groups.has(key)) groups.set(key, []);
@@ -67,6 +83,7 @@ export function setupGroupCreation({ api, inviteUrl }) {
       count.textContent = total;
       count.setAttribute('aria-label', participantLabel(groups.size));
     }
+    showFieldError('group-roster-error', '');
     const duplicateSummary = $('group-duplicate-count');
     const message = repeated ? 'Correggi i nomi ripetuti in ' + repeated + ' righe.' : '';
     if (duplicateSummary.textContent !== message) duplicateSummary.textContent = message;
@@ -108,17 +125,25 @@ export function setupGroupCreation({ api, inviteUrl }) {
   }
 
   function renderExclusionView() {
-    const conflict = conflictFor(exclusions);
-    showFieldError('group-exclusion-warning', conflict ? conflictMessage(conflict) : '');
     exclusionsToggle.textContent = exclusions.length ? 'Esclusioni (' + exclusions.length + ')' : 'Esclusioni';
+    if (exclusionsPanel.hidden) return;
+
+    const conflict = conflictFor(exclusions);
+    const conflictNames = new Set(conflict?.givers);
+    const rulesByGiver = new Map();
+    for (const pair of exclusions) {
+      if (!rulesByGiver.has(pair[0])) rulesByGiver.set(pair[0], []);
+      rulesByGiver.get(pair[0]).push(pair);
+    }
+    showFieldError('group-exclusion-warning', conflict ? conflictMessage(conflict) : '');
     overview.hidden = Boolean(editing);
     editor.hidden = !editing;
     $('group-exclusion-empty').hidden = people.size >= 2;
     exclusionsList.hidden = people.size < 2;
     exclusionsList.replaceChildren(...(people.size < 2 ? [] : [...people].map(([id, name]) => {
-      const blocked = exclusions.filter(pair => pair[0] === id).map(([, to]) => people.get(to) || 'Nome da completare');
+      const blocked = (rulesByGiver.get(id) || []).map(([, to]) => people.get(to) || 'Nome da completare');
       const item = element('li', 'exclusion-summary');
-      item.classList.toggle('has-conflict', Boolean(conflict?.givers.includes(id)));
+      item.classList.toggle('has-conflict', conflictNames.has(id));
       const info = element('div');
       info.append(element('strong', '', name), element('p', '', blocked.join(', ') || 'Nessun nome escluso'));
       const edit = element('button', 'group-remove exclusion-edit');
@@ -149,7 +174,8 @@ export function setupGroupCreation({ api, inviteUrl }) {
     const nameHeading = $('group-exclusion-name');
     nameHeading.textContent = people.get(editing);
     nameHeading.title = nameHeading.textContent;
-    const blocked = exclusions.filter(pair => pair[0] === editing);
+    const blocked = rulesByGiver.get(editing) || [];
+    const blockedIds = new Set(blocked.map(([, id]) => id));
     $('group-exclusion-none').hidden = !!blocked.length;
     selected.hidden = !blocked.length;
     selected.replaceChildren(...blocked.map((pair, index) => {
@@ -168,7 +194,7 @@ export function setupGroupCreation({ api, inviteUrl }) {
       item.append(element('span', '', name), remove);
       return item;
     }));
-    choices.replaceChildren(...[...people].filter(([id]) => id !== editing && !blocked.some(pair => pair[1] === id))
+    choices.replaceChildren(...[...people].filter(([id]) => id !== editing && !blockedIds.has(id))
       .sort(([, first], [, second]) => compareNames(first, second))
       .map(([id, name]) => {
         const failed = rejected?.id === id;
@@ -201,7 +227,8 @@ export function setupGroupCreation({ api, inviteUrl }) {
   function showExclusions(show) {
     exclusionsPanel.hidden = !show;
     exclusionsToggle.setAttribute('aria-expanded', String(show));
-    if (!show) showPicker(false);
+    if (show) renderExclusionView();
+    else showPicker(false);
   }
 
   async function copyInvitation(button, textId) {
@@ -231,6 +258,34 @@ export function setupGroupCreation({ api, inviteUrl }) {
     copyStatus.textContent = copied ? 'Copiato' : 'Copia il testo selezionato';
     toastTimer = setTimeout(() => { copyStatus.textContent = ''; }, 2300);
   }
+  function clearPortrait(id) {
+    const portrait = portraits.get(id);
+    if (portrait) URL.revokeObjectURL(portrait.preview);
+    portraits.delete(id);
+  }
+
+  function centerNameField() {
+    if (nameScrollFrame || (!touchKeyboard.matches && !startup.style.getPropertyValue('--keyboard-inset'))) return;
+    nameScrollFrame = requestAnimationFrame(() => {
+      nameScrollFrame = 0;
+      const field = document.activeElement;
+      if (!touchKeyboard.matches || !viewport || !names.contains(field) || field.name !== 'name' || !field.getClientRects().length) {
+        startup.style.removeProperty('--keyboard-inset');
+        return;
+      }
+
+      const scroller = startup.getBoundingClientRect();
+      const visibleTop = Math.max(scroller.top, viewport.offsetTop);
+      const visibleBottom = Math.min(scroller.bottom, viewport.offsetTop + viewport.height);
+      if (visibleBottom <= visibleTop) return;
+      startup.style.setProperty('--keyboard-inset', Math.ceil(scroller.bottom - visibleBottom) + 'px');
+
+      const box = field.getBoundingClientRect();
+      const distance = (box.top + box.bottom - visibleTop - visibleBottom) / 2;
+      if (Math.abs(distance) > 1) startup.scrollTop += distance;
+    });
+  }
+
   function addName() {
     const row = element('div', 'group-name-row');
     const number = element('span', 'group-row-number');
@@ -240,7 +295,36 @@ export function setupGroupCreation({ api, inviteUrl }) {
     field.id = 'group-name-' + (++nextRowId);
     field.maxLength = 60;
     field.autocomplete = 'off';
+    field.enterKeyHint = 'next';
     field.placeholder = 'Nome';
+    const photo = element('button', 'group-remove group-portrait');
+    photo.type = 'button';
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('aria-hidden', 'true');
+    const outline = document.createElementNS(icon.namespaceURI, 'path');
+    outline.setAttribute('d', 'M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Zm8 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z');
+    icon.append(outline);
+    photo.append(icon);
+    photo.addEventListener('click', () => editPortrait({
+      name: field.value.trim(),
+      hasPhoto: portraits.has(field.id),
+      permissionGranted: photoPermission,
+      setPermission(granted) { photoPermission = granted; },
+      save(blob) {
+        clearPortrait(field.id);
+        photo.replaceChildren(icon);
+        if (blob) {
+          const preview = URL.createObjectURL(blob);
+          portraits.set(field.id, { blob, preview });
+          const image = element('img');
+          image.alt = '';
+          image.src = preview;
+          photo.replaceChildren(image);
+        }
+        reviewNames();
+      },
+    }));
     const remove = element('button', 'group-remove', '×');
     remove.type = 'button';
     const error = element('p', 'group-name-error');
@@ -250,6 +334,7 @@ export function setupGroupCreation({ api, inviteUrl }) {
     remove.addEventListener('click', () => {
       const next = row.nextElementSibling || row.previousElementSibling;
       row.remove();
+      clearPortrait(field.id);
       for (let i = exclusions.length - 1; i >= 0; i--) {
         if (exclusions[i].includes(field.id)) exclusions.splice(i, 1);
       }
@@ -257,11 +342,16 @@ export function setupGroupCreation({ api, inviteUrl }) {
       showFieldError('group-create-error', '');
       (next || names.lastElementChild).children[1].focus();
     });
-    row.append(number, field, remove, error);
+    row.append(number, field, photo, remove, error);
     names.append(row);
   }
   function reset() {
     exclusions.length = 0;
+    budget.value = '';
+    calendar.clear();
+    showExchange(false);
+    photoPermission = false;
+    for (const id of portraits.keys()) clearPortrait(id);
     editing = '';
     rejected = undefined;
     showExclusions(false);
@@ -275,11 +365,29 @@ export function setupGroupCreation({ api, inviteUrl }) {
     copyStatus.textContent = '';
     fallback.hidden = true;
   }
+  function showExchange(open) {
+    exchangePanel.hidden = !open;
+    exchangeToggle.setAttribute('aria-expanded', String(open));
+    if (!open) calendar.close();
+  }
   reset();
+  exchangeToggle.addEventListener('click', () => showExchange(exchangePanel.hidden));
+  names.addEventListener('focusin', centerNameField);
+  names.addEventListener('focusout', centerNameField);
+  viewport?.addEventListener('resize', centerNameField);
+  viewport?.addEventListener('scroll', centerNameField);
   names.addEventListener('input', event => {
     if (event.isComposing) return;
     reviewNames();
     showFieldError('group-create-error', '');
+    centerNameField();
+  });
+  names.addEventListener('keydown', event => {
+    const field = event.target;
+    if (!touchKeyboard.matches || event.key !== 'Enter' || event.isComposing || field.name !== 'name') return;
+    event.preventDefault();
+    reviewNames();
+    field.closest('.group-name-row').nextElementSibling?.querySelector('input').focus({ preventScroll: true });
   });
   exclusionsToggle.addEventListener('click', () => showExclusions(exclusionsPanel.hidden));
   $('group-exclusion-done').addEventListener('click', () => {
@@ -318,13 +426,19 @@ export function setupGroupCreation({ api, inviteUrl }) {
   });
   $('create-group').addEventListener('submit', async event => {
     event.preventDefault();
+    const createForm = event.currentTarget;
     const submit = $('group-create-submit');
+    const submitLabel = $('group-create-label');
     if (submit.disabled) return;
     const { rows, repeated } = reviewNames();
     if (repeated) return;
-    const participantNames = rows.filter(row => row.key).map(row => row.value);
-    if (participantNames.length < 2) {
-      showFieldError('group-create-error', 'Aggiungi almeno due partecipanti.');
+    const participants = rows.filter(row => row.key);
+    const participantNames = participants.map(row => row.value);
+    if (participantNames.length < MIN_GROUP_SIZE) {
+      showFieldError('group-roster-error', participantNames.length
+        ? 'Inserisci almeno tre partecipanti, ciascuno con un nome diverso.'
+        : 'Inserisci il nome del primo partecipante.');
+      $('group-roster-error').scrollIntoView({ block: 'nearest' });
       return;
     }
     const nameByField = new Map(rows.map(({ field, value }) => [field.id, value]));
@@ -337,15 +451,30 @@ export function setupGroupCreation({ api, inviteUrl }) {
     const conflict = conflictFor(exclusions);
     if (conflict) {
       editing = '';
-      renderExclusionView();
       showExclusions(true);
       showFieldError('group-create-error', 'Rivedi le esclusioni in conflitto prima di creare la lista.');
       return;
     }
     submit.disabled = true;
+    submitLabel.textContent = 'CREAZIONE IN CORSO';
+    createForm.setAttribute('aria-busy', 'true');
     showFieldError('group-create-error', '');
     try {
-      const { code } = await api('groups', { data: { names: participantNames, exclusions: blocked }, player: false });
+      const group = {
+        names: participantNames,
+        exclusions: blocked,
+        budget: budget.value.trim(),
+        date: exchangeDate.value,
+      };
+      const form = new FormData();
+      for (const [index, { field }] of participants.entries()) {
+        const portrait = portraits.get(field.id);
+        if (portrait) form.append('photo-' + index, portrait.blob, 'ritratto.jpg');
+      }
+      const hasPhotos = !form.entries().next().done;
+      if (hasPhotos) form.set('group', JSON.stringify({ ...group, photoPermission }));
+      const { code } = await api('groups', { data: hasPhotos ? form : group, player: false });
+      for (const id of portraits.keys()) clearPortrait(id);
       $('group-created-count').textContent = participantLabel(participantNames.length);
       $('group-invite-code').textContent = code;
       $('group-invite-link').textContent = inviteUrl(code, false);
@@ -357,6 +486,8 @@ export function setupGroupCreation({ api, inviteUrl }) {
       showFieldError('group-create-error', error.message || 'Impossibile creare la lista. Riprova.');
     } finally {
       submit.disabled = false;
+      submitLabel.textContent = 'CREA LA LISTA';
+      createForm.removeAttribute('aria-busy');
     }
   });
   for (const kind of ['code', 'link']) {

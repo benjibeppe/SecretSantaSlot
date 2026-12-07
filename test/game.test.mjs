@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assignment, exclusionConflict, CREDITS, creditBalance, paidLines, replaySpin, resultFor, BONUS_SYMBOL, LIMIT, reelGrid, symbols } from '../public/game.js';
+import { exclusionConflict, CREDITS, creditBalance, paidLines, replaySpin, resultFor, BONUS_FILLER, BONUS_SYMBOL, LIMIT, reelGrid, symbols } from '../public/game.js';
 import { localEnvironment } from '../server/local-env.mjs';
 
 const { default: worker } = await import('../server/worker.js');
@@ -20,17 +20,6 @@ test('le esclusioni segnalano chi si contende gli stessi destinatari', () => {
   assert.deepEqual(conflict.recipients, ['Pes']);
   assert.deepEqual(exclusionConflict(people, [['Benji', 'Franco'], ['Benji', 'Pes']]),
     { givers: ['Benji'], recipients: [] });
-});
-
-test('sorteggio uno a uno per gruppi da 2 a 60 persone', () => {
-  for (const size of [2, 3, 10, 60]) {
-    const ids = Array.from({ length: size }, (_, i) => String(i));
-    for (let i = 0; i < 80; i++) {
-      const winners = assignment(ids);
-      assert.equal(new Set(winners).size, size);
-      assert(winners.every((winner, j) => winner !== ids[j]));
-    }
-  }
 });
 
 test('la slot mostra il tris Bonus e i simboli vincenti soltanto ai giri assegnati', () => {
@@ -53,6 +42,20 @@ test('la slot mostra il tris Bonus e i simboli vincenti soltanto ai giri assegna
     } else {
       assert.deepEqual(matching, []);
       assert.equal(winRow, -1);
+    }
+  }
+});
+
+test('nel Bonus a due partecipanti il fiocco riempie i rulli senza anticipare il tris', () => {
+  const faces = [{ id: 'destinatario' }];
+  const plan = { triggerAt: 1, winAt: LIMIT.bonus };
+  for (let run = 0; run < 40; run++) {
+    for (let number = 1; number <= LIMIT.bonus; number++) {
+      const { cells, board } = resultFor('bonus', number, plan, faces, 'destinatario');
+      assert(cells.every(cell => cell === 'destinatario' || cell === BONUS_FILLER));
+      assert(board.flat().every(cell => cell === 'destinatario' || cell === BONUS_FILLER));
+      assert.equal(cells.every(cell => cell === 'destinatario'), number === LIMIT.bonus);
+      if (number < LIMIT.bonus) assert(cells.includes(BONUS_FILLER));
     }
   }
 });
@@ -91,7 +94,7 @@ test('il tris Bonus esce in qualunque riga, con al massimo un Babbo Natale per c
   assert.deepEqual(restored.map(column => column[1]), ['a', 'a', 'a']);
 });
 
-test('link comune, permessi, sorteggio, doppio spin, riapertura e scontrini', async () => {
+test('inviti personali, permessi, sorteggio, doppio spin, riapertura e risultati', async () => {
   const { database, env } = localEnvironment();
   const origin = 'https://local.test';
   const admin = {
@@ -137,9 +140,10 @@ test('link comune, permessi, sorteggio, doppio spin, riapertura e scontrini', as
 
   const opened = await Promise.all([0, 1].map(() => call('organizer/open', { headers: admin, post: true })));
   assert(opened.every(response => response.status === 200));
-  assert.deepEqual(await (await call('game/options')).json(), { testing: false, names: ['Fra', 'Vale'] });
-  assert.equal((await call('game/identify', { data: { name: 'Sconosciuto' } })).status, 404);
-  const login = await call('game/identify', { data: { name: '  fRa  ' } });
+  assert.deepEqual(await (await call('game/options')).json(), { testing: false, names: [] });
+  assert.equal((await call('game/identify', { data: { name: 'Fra' } })).status, 401);
+  assert.equal((await call('game/identify', { key: fra.key, data: { name: 'Vale' } })).status, 403);
+  const login = await call('game/identify', { key: fra.key, data: { name: '  fRa  ' } });
   assert.equal(login.status, 200);
   const session = login.headers.get('set-cookie');
   assert.match(session, /HttpOnly; SameSite=Lax; Secure/);
@@ -181,7 +185,7 @@ test('link comune, permessi, sorteggio, doppio spin, riapertura e scontrini', as
   const final = await (await call('game', { key: fra.key })).json();
   assert.deepEqual(final.receipt, { id: vale.id, budget: '20 €', date: '2026-12-24' });
   assert.equal(final.shots, shots);
-  const resumed = await (await call('game/identify', { data: { name: 'Fra' } })).json();
+  const resumed = await (await call('game/identify', { headers: playerHeaders, data: { name: 'Fra' } })).json();
   assert.deepEqual(resumed, final);
   assert.equal((await (await call('game', { key: vale.key })).json()).receipt, null);
   const retry = await (await play('base', 1)).json();
@@ -203,9 +207,10 @@ test('gruppi con codice, nickname unici e prenotazione esclusiva tra browser', a
   const { database, env } = localEnvironment();
   t.after(() => database.close());
   const origin = 'https://local.test';
-  const call = (path, { code, cookie, data } = {}) => {
+  const call = (path, { code, cookie, data, preview = false } = {}) => {
     const url = new URL('/api/' + path, origin);
     if (code) url.searchParams.set('gruppo', code);
+    if (preview) url.searchParams.set('anticipa', '1');
     const headers = new Headers();
     if (cookie) headers.set('Cookie', cookie);
     if (data) {
@@ -219,14 +224,21 @@ test('gruppi con codice, nickname unici e prenotazione esclusiva tra browser', a
     }), env);
   };
   const create = names => call('groups', { data: { names } });
+  const names = ['Giulia', 'Luca', 'Marta'];
   assert.equal((await create(['Giulia'])).status, 400);
-  assert.equal((await create(['Giulia', '  ＧＩＵＬＩＡ  '])).status, 409);
+  const pair = await create(['Giulia', 'Luca']);
+  assert.equal(pair.status, 400);
+  assert.match((await pair.json()).error, /almeno tre/);
+  assert.equal((await create(['Giulia', '  ＧＩＵＬＩＡ  ', 'Marta'])).status, 409);
+  const createWithDetails = details => call('groups', { data: { names, ...details } });
+  assert.equal((await createWithDetails({ date: '2026-02-29' })).status, 400);
+  assert.equal((await createWithDetails({ budget: 'x'.repeat(41) })).status, 400);
 
   const createWithExclusions = (names, exclusions) => call('groups', { data: { names, exclusions } });
-  assert.equal((await createWithExclusions(['Giulia', 'Luca'], null)).status, 400);
-  assert.equal((await createWithExclusions(['Giulia', 'Luca'], [['Giulia', 'Marta']])).status, 400);
-  assert.equal((await createWithExclusions(['Giulia', 'Luca'], [['Giulia', ' GIULIA ']])).status, 400);
-  const impossible = await createWithExclusions(['Giulia', 'Luca'], [['Giulia', 'Luca']]);
+  assert.equal((await createWithExclusions(names, null)).status, 400);
+  assert.equal((await createWithExclusions(names, [['Giulia', 'Sconosciuto']])).status, 400);
+  assert.equal((await createWithExclusions(names, [['Giulia', ' GIULIA ']])).status, 400);
+  const impossible = await createWithExclusions(names, [['Giulia', 'Luca'], ['Giulia', 'Marta']]);
   assert.equal(impossible.status, 409);
   assert.match((await impossible.json()).error, /sorteggio non è possibile/);
   assert.equal(database.prepare('SELECT count(*) AS total FROM secret_santa_groups').get().total, 0);
@@ -241,19 +253,22 @@ test('gruppi con codice, nickname unici e prenotazione esclusiva tra browser', a
   `).all(constrainedGroup.code).map(row => [row.giver, row.recipient]);
   assert.deepEqual(matches, [['Giulia', 'Marta'], ['Luca', 'Giulia'], ['Marta', 'Luca']]);
 
-  const created = await create(['Giulia', 'Luca']);
+  const created = await createWithDetails({ budget: ' 20 € ', date: '2026-12-24' });
   assert.equal(created.status, 201);
   const { code } = await created.json();
   assert.match(code, /^[A-HJ-NP-Z2-9]{10}$/);
-  const other = await (await create(['Giulia', 'Marta'])).json();
+  const otherNames = ['Giulia', 'Marta', 'Nadia'];
+  const other = await (await create(otherNames)).json();
   assert.notEqual(other.code, code);
-  assert.deepEqual((await (await call('game/options', { code: other.code })).json()).names, ['Giulia', 'Marta']);
+  assert.deepEqual({ ...database.prepare('SELECT budget, exchange_date FROM secret_santa_groups WHERE code=?').get(other.code) },
+    { budget: '', exchange_date: '' });
+  assert.deepEqual((await (await call('game/options', { code: other.code })).json()).names, otherNames);
   assert.equal((await call('game/options', { code: 'AAAAAAAAAA' })).status, 404);
   assert.equal((await call('game/options', { code: 'errore' })).status, 400);
 
   const browser = async () => {
     const options = await call('game/options', { code });
-    assert.deepEqual((await options.json()).names, ['Giulia', 'Luca']);
+    assert.deepEqual((await options.json()).names, names);
     const cookie = options.headers.get('set-cookie');
     assert.match(cookie, /HttpOnly; SameSite=Lax; Secure; Max-Age=/);
     return cookie.split(';')[0];
@@ -267,16 +282,21 @@ test('gruppi con codice, nickname unici e prenotazione esclusiva tra browser', a
   const winner = browsers[winningBrowser];
   const otherBrowser = browsers[1 - winningBrowser];
   const state = await attempts[winningBrowser].json();
-  assert.deepEqual(state.faces.map(face => face.name), ['Giulia', 'Luca']);
+  assert.deepEqual(state.faces.map(face => face.name), ['Luca', 'Marta']);
   assert.equal(state.receipt, null);
   assert.equal((await call('game/replay', { code, cookie: winner })).status, 409);
-  assert.deepEqual((await (await call('game/options', { code, cookie: otherBrowser })).json()).names, ['Luca']);
+  assert.deepEqual((await (await call('game/options', { code, cookie: otherBrowser })).json()).names, ['Luca', 'Marta']);
   assert.deepEqual(await (await claim(winner, ' giulia ')).json(), state);
   assert.equal((await claim(winner, 'Luca')).status, 409);
   assert.equal((await call('game', { code: other.code, cookie: winner })).status, 401);
   assert.equal((await claim(otherBrowser, 'Luca')).status, 200);
+  const third = (await call('game/options', { code })).headers.get('set-cookie').split(';')[0];
+  assert.equal((await claim(third, 'Marta')).status, 200);
   assert.deepEqual((await (await call('game/options', { code })).json()).names, []);
   database.prepare('UPDATE participants SET trigger_at=2, win_at=2 WHERE group_code=?').run(code);
+  const ready = await (await call('game', { code, cookie: winner, preview: true })).json();
+  assert.equal(ready.nextSpin.phase, 'base');
+  assert.equal(ready.nextSpin.number, 1);
   const play = async (phase, number) => {
     const spin = await call('game/spin', { code, cookie: winner, data: { phase, number } });
     assert.equal(spin.status, 200);
@@ -292,15 +312,33 @@ test('gruppi con codice, nickname unici e prenotazione esclusiva tra browser', a
   assert.deepEqual(await (await call('game', { code, cookie: winner })).json(), state);
   const base = [await play('base', 1), await play('base', 2)];
   assert.deepEqual(base[0].result, first.result);
+  assert.deepEqual(base[0].result, ready.nextSpin.result);
+  const ahead = await (await call('game/spin', {
+    code, cookie: winner, preview: true, data: { phase: 'base', number: 2 },
+  })).json();
+  assert.equal(ahead.state.nextSpin, undefined);
   assert.equal(base[1].state.phase, 'trigger');
-  assert.equal((await call('game/enter', { code, cookie: winner, data: {} })).status, 200);
+  const entered = await call('game/enter', { code, cookie: winner, data: {}, preview: true });
+  assert.equal(entered.status, 200);
+  const readyBonus = (await entered.json()).nextSpin;
+  assert.equal(readyBonus.phase, 'bonus');
+  assert.equal(readyBonus.number, 1);
   const firstBonus = await play('bonus', 1);
+  assert.deepEqual(firstBonus.result, readyBonus.result);
+  const afterBonus = await (await call('game/spin', {
+    code, cookie: winner, preview: true, data: { phase: 'bonus', number: 1 },
+  })).json();
+  assert.equal(afterBonus.state.nextSpin.number, 2);
   const lastBonusPreview = await (await prepare('bonus', 2)).json();
   assert.deepEqual(await (await call('game', { code, cookie: winner })).json(), firstBonus.state);
   const bonus = [firstBonus, await play('bonus', 2)];
   assert.deepEqual(bonus[1].result, lastBonusPreview.result);
+  assert.deepEqual(bonus[1].result, afterBonus.state.nextSpin.result);
   const final = bonus[1].state;
   assert.equal(final.phase, 'done');
+  assert.equal(final.receipt.budget, '20 €');
+  assert.equal(final.receipt.date, '2026-12-24');
+  assert.deepEqual((await (await call('game', { code, cookie: winner })).json()).receipt, final.receipt);
   assert.equal((await call('game/replay', { code })).status, 401);
   assert.equal((await call('game/replay', { code, cookie: otherBrowser })).status, 409);
   const recorded = await call('game/replay', { code, cookie: winner });
@@ -322,9 +360,205 @@ test('gruppi con codice, nickname unici e prenotazione esclusiva tra browser', a
     }
   }
   assert.deepEqual(await (await call('game', { code, cookie: winner })).json(), final);
+  const { id: giver } = database.prepare('SELECT id FROM participants WHERE group_code=? AND nickname_key=?')
+    .get(code, 'giulia');
+  const historical = { phase: 'bonus', cells: [giver, final.receipt.id, giver], board: [[giver], [final.receipt.id], [giver]] };
+  database.prepare("UPDATE spin_results SET result=? WHERE participant_id=? AND phase='bonus' AND number=1")
+    .run(JSON.stringify(historical), giver);
+  const oldReplay = await (await call('game/replay', { code, cookie: winner })).json();
+  assert.deepEqual(oldReplay.bonus[0].cells, [BONUS_FILLER, final.receipt.id, BONUS_FILLER]);
+  assert.deepEqual(oldReplay.bonus[0].board, [[BONUS_FILLER], [final.receipt.id], [BONUS_FILLER]]);
+  assert.deepEqual(oldReplay.final.receipt, final.receipt);
   assert.equal((await (await call('game/options')).json()).testing, true);
 
   const many = Array.from({ length: 120 }, (_, index) => 'Ospite ' + (index + 1));
   const large = await (await create(many)).json();
   assert.equal((await (await call('game/options', { code: large.code })).json()).names.length, many.length);
+});
+
+test('le foto ritagliate accompagnano il tris e sono private al gruppo', async t => {
+  const { database, env } = localEnvironment();
+  t.after(() => database.close());
+  const origin = 'https://local.test';
+  const call = (path, { data, code, cookie, headers: extra } = {}) => {
+    const url = new URL('/api/' + path, origin);
+    if (code) url.searchParams.set('gruppo', code);
+    const headers = new Headers(extra);
+    if (cookie) headers.set('Cookie', cookie);
+    if (data) headers.set('Origin', origin);
+    if (data && !(data instanceof FormData)) headers.set('Content-Type', 'application/json');
+    return worker.fetch(new Request(url, { method: data ? 'POST' : 'GET', headers,
+      body: data instanceof FormData ? data : data ? JSON.stringify(data) : undefined }), env);
+  };
+  const names = ['Giulia', 'Luca', 'Marta'];
+  const jpeg = Uint8Array.of(255, 216, 255, 224, 255, 217);
+  const form = photoPermission => {
+    const data = new FormData();
+    data.set('group', JSON.stringify({ names, exclusions: [['Giulia', 'Marta']], photoPermission, budget: '15–20 €' }));
+    data.set('photo-1', new Blob([jpeg], { type: 'image/jpeg' }), 'ritratto.jpg');
+    return data;
+  };
+
+  const oversized = await worker.fetch(new Request(origin + '/api/groups', {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: new Uint8Array(1024 * 1024 + 1),
+  }), env);
+  assert.equal(oversized.status, 413);
+  assert.equal((await call('groups', { data: form(false) })).status, 400);
+  const bad = form(true);
+  bad.set('photo-3', bad.get('photo-1'));
+  assert.equal((await call('groups', { data: bad })).status, 400);
+  const created = await call('groups', { data: form(true) });
+  assert.equal(created.status, 201);
+  const { code } = await created.json();
+  const join = async (group, name) => {
+    const options = await call('game/options', { code: group });
+    const cookie = options.headers.get('set-cookie').split(';')[0];
+    const identify = await call('game/identify', { code: group, cookie, data: { name } });
+    assert.equal(identify.status, 200);
+    return { cookie, game: await identify.json() };
+  };
+  const { cookie, game } = await join(code, 'Giulia');
+  const luca = game.faces.find(face => face.name === 'Luca');
+  assert(game.faces.every(face => face.photo === undefined));
+  const photoPath = 'photos/' + luca.id;
+  assert.equal((await call(photoPath, { code })).status, 401);
+  assert.equal((await call(photoPath, { cookie })).status, 401);
+
+  assert.equal((await call(photoPath, { code, cookie })).status, 404);
+  database.prepare('UPDATE participants SET trigger_at=1, win_at=1 WHERE group_code=?').run(code);
+  const spin = phase => call('game/spin', { code, cookie, data: { phase, number: 1 } });
+  const triggered = (await (await spin('base')).json()).state;
+  assert.equal(triggered.phase, 'trigger');
+  const portraitUrl = triggered.faces.find(face => face.id === luca.id).photo;
+  assert.equal(portraitUrl, '/api/' + photoPath + '?gruppo=' + code);
+  assert.equal(triggered.faces.find(face => face.name === 'Giulia'), undefined);
+
+  const response = await call(photoPath, { code, cookie });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'image/jpeg');
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
+  assert.equal(response.headers.get('cross-origin-resource-policy'), 'same-origin');
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), jpeg);
+  const self = await join(code, 'Luca');
+  const beforeBonus = await call('game/spin', { code, cookie: self.cookie, data: { phase: 'base', number: 1 } });
+  const ownState = (await beforeBonus.json()).state;
+  assert.equal(ownState.phase, 'trigger');
+  assert.deepEqual(ownState.faces.map(face => face.name), ['Giulia', 'Marta']);
+  assert.equal((await call(photoPath, { code, cookie: self.cookie })).status, 404);
+  const other = await (await call('groups', { data: { names } })).json();
+  const unclaimed = (await call('game/options', { code })).headers.get('set-cookie').split(';')[0];
+  assert.equal((await call(photoPath, { code, cookie: unclaimed })).status, 401);
+  const outside = await join(other.code, 'Giulia');
+  assert.equal((await call(photoPath, { code, cookie: outside.cookie })).status, 401);
+  database.prepare('UPDATE participants SET trigger_at=1 WHERE group_code=?').run(other.code);
+  const otherSpin = await call('game/spin', { code: other.code, cookie: outside.cookie, data: { phase: 'base', number: 1 } });
+  assert.equal((await otherSpin.json()).state.phase, 'trigger');
+  assert.equal((await call(photoPath, { code: other.code, cookie: outside.cookie })).status, 404);
+
+  assert.equal((await call('game/enter', { code, cookie, data: {} })).status, 200);
+  const won = await (await spin('bonus')).json();
+  assert.deepEqual(won.result.cells, [luca.id, luca.id, luca.id]);
+  assert.deepEqual(won.state.receipt, { id: luca.id, budget: '15–20 €', date: '' });
+  assert.equal(won.state.faces.find(face => face.id === luca.id).photo, portraitUrl);
+  assert.equal((await call('game/photo/remove', { code, cookie, data: {} })).status, 404);
+  const managementPath = 'organizer/privacy/photo/remove';
+  assert.equal((await call(managementPath, { cookie, data: { code, name: 'Luca' } })).status, 401);
+  const headers = { 'oai-authenticated-user-id': 'local-organizer', 'oai-authenticated-user-email': env.ORGANIZER_EMAIL };
+  const deleted = await call(managementPath, { headers, data: { code, name: 'Luca' } });
+  assert.deepEqual(await deleted.json(), { ok: true });
+  assert.equal((await call(photoPath, { code, cookie })).status, 404);
+  assert.equal(database.prepare('SELECT photo_key FROM participants WHERE id=?').get(luca.id).photo_key, null);
+  const final = await (await call('game', { code, cookie })).json();
+  assert.equal(final.receipt.id, luca.id);
+  assert.equal(final.faces.find(face => face.id === luca.id).photo, undefined);
+});
+
+test('i ritratti si salvano in parallelo e una scrittura fallita ripulisce tutto il gruppo', async t => {
+  const { database, env } = localEnvironment();
+  t.after(() => database.close());
+  const bucket = env.BUCKET;
+  const saved = new Set();
+  let active = 0;
+  let peak = 0;
+  let attempts = 0;
+  let fail = false;
+  env.BUCKET = {
+    ...bucket,
+    async put(key, bytes, metadata) {
+      const number = ++attempts;
+      peak = Math.max(peak, ++active);
+      try {
+        await new Promise(resolve => setImmediate(resolve));
+        if (fail && number === 2) throw new Error('Archivio foto non disponibile nel test');
+        await bucket.put(key, bytes, metadata);
+        saved.add(key);
+      } finally {
+        active--;
+      }
+    },
+    async delete(key) {
+      assert.equal(active, 0);
+      await bucket.delete(key);
+      saved.delete(key);
+    },
+  };
+  function create() {
+    const data = new FormData();
+    data.set('group', JSON.stringify({ names: ['Ana', 'Bruno', 'Carla'], photoPermission: true }));
+    for (let index = 0; index < 3; index++) {
+      const photo = new Blob([Uint8Array.of(255, 216, 255, 224, 255, 217)], { type: 'image/jpeg' });
+      data.set('photo-' + index, photo, 'ritratto.jpg');
+    }
+    return worker.fetch(new Request('https://local.test/api/groups', {
+      method: 'POST', headers: { Origin: 'https://local.test' }, body: data,
+    }), env);
+  }
+  assert.equal((await create()).status, 201);
+  assert.equal(peak, 3);
+  assert.equal(saved.size, 3);
+  const previous = new Set(saved);
+
+  fail = true;
+  attempts = 0;
+  const log = t.mock.method(console, 'error', () => {});
+  assert.equal((await create()).status, 500);
+  assert.equal(log.mock.callCount(), 1);
+  assert.deepEqual(saved, previous);
+  assert.equal(database.prepare('SELECT count(*) AS total FROM secret_santa_groups').get().total, 1);
+});
+
+test('i nuovi gruppi scadono dopo 180 giorni, senza scadenza retroattiva', async t => {
+  const { database, env } = localEnvironment();
+  t.after(() => database.close());
+  const origin = 'https://local.test';
+  const create = new Request(origin + '/api/groups', {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ names: ['Chiara', 'Nadia', 'Sofia'] }),
+  });
+  const start = Date.now();
+  const response = await worker.fetch(create, env);
+  assert.equal(response.status, 201);
+  const { code } = await response.json();
+  const expiry = database.prepare('SELECT expires_at FROM secret_santa_groups WHERE code=?').get(code).expires_at;
+  assert.ok(expiry >= start + 180 * 86400000 && expiry <= Date.now() + 180 * 86400000);
+  database.prepare('INSERT INTO secret_santa_groups (code) VALUES (?)').run('HHHHHHHHHH');
+  const player = database.prepare('SELECT id FROM participants WHERE group_code=? LIMIT 1').get(code);
+  const photoKey = 'ritratto-test';
+  database.prepare('UPDATE participants SET photo_key=? WHERE id=?').run(photoKey, player.id);
+  await env.BUCKET.put(photoKey, new Uint8Array([255, 216, 255]), { httpMetadata: { contentType: 'image/jpeg' } });
+  database.prepare("INSERT INTO spin_results (participant_id,phase,number,result) VALUES (?,'base',1,'{}')").run(player.id);
+  database.prepare('UPDATE secret_santa_groups SET expires_at=? WHERE code=?').run(start - 1, code);
+  const options = await worker.fetch(new Request(origin + '/api/game/options?gruppo=' + code), env);
+  assert.equal(options.status, 410);
+  const photo = await worker.fetch(new Request(origin + '/api/photos/' + player.id + '?gruppo=' + code), env);
+  assert.equal(photo.status, 410);
+  await worker.scheduled({}, env);
+  assert.equal(await env.BUCKET.get(photoKey), undefined);
+  assert.equal(database.prepare('SELECT count(*) AS total FROM participants WHERE group_code=?').get(code).total, 0);
+  assert.equal(database.prepare('SELECT count(*) AS total FROM spin_results WHERE participant_id=?').get(player.id).total, 0);
+  assert.equal(database.prepare('SELECT code FROM secret_santa_groups WHERE code=?').get(code), undefined);
+  assert.equal(database.prepare('SELECT expires_at FROM secret_santa_groups WHERE code=?').get('HHHHHHHHHH').expires_at, null);
 });

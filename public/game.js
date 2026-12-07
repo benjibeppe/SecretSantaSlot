@@ -1,4 +1,5 @@
 export const LIMIT = { base: 20, bonus: 10 };
+export const MIN_GROUP_SIZE = 3;
 export const CREDITS = { opening: 200, bet: 5 };
 export function creditBalance(baseCount = 0, bonusCount = 0) {
   return CREDITS.opening - CREDITS.bet * (baseCount + bonusCount);
@@ -6,6 +7,7 @@ export function creditBalance(baseCount = 0, bonusCount = 0) {
 export const normalizeName = name => name.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase('it-IT');
 // Keep the stored symbol id so existing spins retain their result.
 export const BONUS_SYMBOL = 'campanello';
+export const BONUS_FILLER = 'fiocco';
 export const REELS = 3;
 export const PAYOUT_LINES = [[0, 0, 0], [1, 1, 1], [2, 2, 2], [0, 1, 2], [2, 1, 0]];
 export const symbols = [
@@ -13,6 +15,12 @@ export const symbols = [
   ['foglia', 'Cannabis'], ['svapo', 'Svapo'], ['iqos', 'IQOS'], ['bologna', 'Stemma del Bologna'],
   ['canna', 'Canna'], ['cola', 'Coca-Cola'], [BONUS_SYMBOL, 'Babbo Natale Bonus'],
 ];
+
+export function bonusPool(faces) {
+  const ids = faces.map(face => face.id);
+  if (ids.length === 1) ids.push(BONUS_FILLER);
+  return ids;
+}
 
 // Each stored base symbol belongs to one column. Its row is cosmetic and stable.
 export function reelGrid({ phase, cells, board }, pool, spin = 0) {
@@ -54,6 +62,9 @@ export function paidLines(board) {
 }
 
 export function randomInt(max) {
+  if (!Number.isSafeInteger(max) || max < 1 || max > 2 ** 32) {
+    throw new RangeError('Limite casuale non valido.');
+  }
   const values = new Uint32Array(1);
   const ceiling = 2 ** 32 - (2 ** 32 % max);
   do crypto.getRandomValues(values); while (values[0] >= ceiling);
@@ -70,15 +81,26 @@ function shuffled(values) {
 }
 
 export function assignment(ids, exclusions = []) {
-  if (ids.length === 1) return null;
-  if (!exclusions.length) {
-    let recipients;
-    do recipients = shuffled(ids);
-    while (recipients.some((id, i) => id === ids[i]));
-    return recipients;
-  }
+  if (ids.length < 2 || new Set(ids).size !== ids.length) return null;
+  if (!exclusions.length) return randomDerangement(ids);
 
+  const indexById = new Map(ids.map((id, index) => [id, index]));
+  // Sparse rules often admit one of the first few draws. Dense rules use matching.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const recipients = randomDerangement(ids);
+    if (exclusions.every(([giver, recipient]) => recipients[indexById.get(giver)] !== recipient)) {
+      return recipients;
+    }
+  }
   return matchAssignment(ids, exclusions, shuffled).matches;
+}
+
+function randomDerangement(ids) {
+  let recipients;
+  do {
+    recipients = shuffled(ids);
+  } while (recipients.some((id, index) => id === ids[index]));
+  return recipients;
 }
 
 export function exclusionConflict(ids, exclusions) {
@@ -88,8 +110,11 @@ export function exclusionConflict(ids, exclusions) {
 
 function matchAssignment(ids, exclusions, order) {
   const forbidden = new Map(ids.map(id => [id, new Set([id])]));
-  for (const [giver, recipient] of exclusions) forbidden.get(giver).add(recipient);
-  const choices = new Map(ids.map(id => [id, order(ids.filter(recipient => !forbidden.get(id).has(recipient)))]));
+  for (const [giver, recipient] of exclusions) forbidden.get(giver)?.add(recipient);
+  const choices = new Map();
+  for (const [giver, blocked] of forbidden) {
+    choices.set(giver, order(ids.filter(recipient => !blocked.has(recipient))));
+  }
   const owner = new Map();
   const recipientOf = new Map();
   for (const giver of order(ids)) {
@@ -152,7 +177,7 @@ export function resultFor(phase, number, plan, faces, recipientId) {
   const trigger = base && number === plan.triggerAt;
   const won = !base && number === plan.winAt;
   const pool = base ? symbols.filter(([id]) => id !== BONUS_SYMBOL).map(([id]) => id)
-    : faces.map(face => face.id);
+    : bonusPool(faces);
   const pick = () => base && randomInt(5) === 0 ? BONUS_SYMBOL : pool[randomInt(pool.length)];
   const cells = trigger || won ? Array(REELS).fill(trigger ? BONUS_SYMBOL : recipientId) : Array.from({ length: REELS }, pick);
   if (!base && !won && randomInt(4) === 0) cells[1] = cells[0];
@@ -175,11 +200,13 @@ export function resultFor(phase, number, plan, faces, recipientId) {
     return { ...result, board, winRow };
   }
 
-  if (!trigger && !paidLines(board).length && randomInt(4) === 0) {
+  const payouts = paidLines(board);
+  if (!trigger && !payouts.length && randomInt(4) === 0) {
     const eligible = PAYOUT_LINES.filter(rows => rows.every((row, column) => board[column][row] !== BONUS_SYMBOL));
     const rows = eligible[randomInt(eligible.length)];
     const symbol = board[0][rows[0]];
     rows.forEach((row, column) => { board[column][row] = symbol; });
+    return { ...result, board, payouts: paidLines(board) };
   }
-  return { ...result, board, payouts: paidLines(board) };
+  return { ...result, board, payouts };
 }

@@ -1,5 +1,9 @@
 export const $ = id => document.getElementById(id);
 
+const siteBase = document.documentElement.dataset.siteBase || '';
+export const sitePath = path => siteBase ? siteBase + (path === '/' ? '' : path) : path;
+export const routePath = pathname => pathname.slice(siteBase.length) || '/';
+
 export function element(tag, classes, text) {
   const node = document.createElement(tag);
   if (classes) node.className = classes;

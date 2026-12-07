@@ -1,4 +1,4 @@
-import { $, element } from './dom.js?v=riordino';
+import { $, element, sitePath } from './dom.js?v=percorso-sito';
 
 function formField(caption, type, name, value = '') {
   const label = element('label', '', caption);
@@ -62,7 +62,7 @@ export async function startAdmin(api) {
     const header = element('div', 'participant-header');
     if (person.photo) {
       const image = element('img');
-      image.src = person.photo;
+      image.src = sitePath(person.photo);
       image.alt = '';
       image.loading = 'lazy';
       header.append(image);
@@ -71,6 +71,22 @@ export async function startAdmin(api) {
       ? (person.completed ? 'Completato' : 'Da giocare')
       : (person.photo ? 'Foto pronta' : 'Foto mancante');
     header.append(element('strong', '', person.name), element('span', '', status));
+    if (opened) {
+      const link = new URL(sitePath('/gioca'), location.origin);
+      link.hash = person.key;
+      const copy = element('button', 'button secondary', 'Copia invito');
+      copy.type = 'button';
+      copy.setAttribute('aria-label', 'Copia invito di ' + person.name);
+      copy.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(link.href);
+          $('admin-message').textContent = 'Invito copiato.';
+        } catch {
+          window.prompt('Copia il link personale', link.href);
+        }
+      });
+      header.append(copy);
+    }
     row.append(header);
     if (!opened) {
       const edit = element('details');
@@ -111,13 +127,6 @@ export async function startAdmin(api) {
 
   $('game-layout').hidden = true;
   $('admin').hidden = false;
-  $('copy-shared-link').addEventListener('click', async () => {
-    const link = new URL('/gioca', location.origin).href;
-    try {
-      await navigator.clipboard.writeText(link);
-      $('admin-message').textContent = 'Link comune copiato.';
-    } catch { window.prompt('Copia il link comune', link); }
-  });
   $('add-participant').addEventListener('submit', async event => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -126,6 +135,26 @@ export async function startAdmin(api) {
   $('settings').addEventListener('submit', event => {
     event.preventDefault();
     void adminUpdate('settings', Object.fromEntries(new FormData(event.currentTarget)), 'Scontrino aggiornato.');
+  });
+  $('remove-group-portrait').addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector('button');
+    if (button.disabled) return;
+    const { code, name } = Object.fromEntries(new FormData(form));
+    if (!confirm('Rimuovere la foto di ' + name + ' dal gruppo?')) return;
+    const status = $('remove-group-portrait-status');
+    button.disabled = true;
+    status.textContent = 'Rimozione in corso…';
+    try {
+      await api('organizer/privacy/photo/remove', { player: false, data: { code: code.trim().toUpperCase(), name } });
+      form.reset();
+      status.textContent = 'Il ritratto non è più disponibile nel gruppo.';
+    } catch (error) {
+      status.textContent = error.message || 'Impossibile rimuovere la foto. Riprova.';
+    } finally {
+      button.disabled = false;
+    }
   });
   $('open-draw').addEventListener('click', () => {
     if (confirm('Aprire l’estrazione? Da questo momento la lista dei partecipanti sarà bloccata.')) {

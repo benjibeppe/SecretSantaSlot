@@ -3,9 +3,11 @@ let effectsBus;
 let texture;
 let rolling;
 const activeEffects = new Map();
-const santaGreeting = { path: '/babbo-natale-oh-oh-oh.mp3?v=merry' };
+const santaGreeting = { path: new URL('./babbo-natale-oh-oh-oh.mp3?v=merry', import.meta.url) };
 let music;
 let duckTimer;
+let musicDuck = 1;
+let santaSource;
 let muted = false;
 const volume = { effects: .74, music: .67 };
 
@@ -46,8 +48,8 @@ export function unlockAudio() {
 }
 
 function preloadEffect(effect) {
-  if (effect.loading) return;
-  effect.loading = fetch(effect.path)
+  if (effect.loading) return effect.loading;
+  effect.loading = fetch(effect.path, { signal: AbortSignal.timeout?.(3000) })
     .then(response => {
       if (!response.ok) throw new Error('Effetto audio non disponibile.');
       return response.arrayBuffer();
@@ -55,6 +57,7 @@ function preloadEffect(effect) {
     .then(bytes => context.decodeAudioData(bytes))
     .then(buffer => { effect.buffer = buffer; })
     .catch(() => { effect.loading = undefined; });
+  return effect.loading;
 }
 
 export async function playMusic() {
@@ -64,8 +67,8 @@ export async function playMusic() {
       music = new Audio();
       music.preload = 'auto';
       music.loop = true;
-      music.volume = volume.music;
-      music.src = '/caro-babbo-freestyle.mp3';
+      updateMusicVolume();
+      music.src = new URL('./caro-babbo-freestyle.mp3', import.meta.url).href;
     } else if (!music.paused) {
       return true;
     }
@@ -79,8 +82,16 @@ export async function playMusic() {
 function duck(seconds, factor = .60) {
   if (muted || !music || music.paused) return;
   clearTimeout(duckTimer);
-  music.volume = volume.music * factor;
-  duckTimer = setTimeout(() => { music.volume = volume.music; }, seconds * 1000);
+  musicDuck = factor;
+  updateMusicVolume();
+  duckTimer = setTimeout(() => {
+    musicDuck = 1;
+    updateMusicVolume();
+  }, seconds * 1000);
+}
+
+function updateMusicVolume() {
+  if (music) music.volume = volume.music * Math.min(musicDuck, santaSource ? .51 : 1);
 }
 
 function trackEffect(source, gain) {
@@ -90,7 +101,8 @@ function trackEffect(source, gain) {
 
 export function interruptEffects() {
   clearTimeout(duckTimer);
-  if (music) music.volume = volume.music;
+  musicDuck = 1;
+  updateMusicVolume();
   if (!context) return;
   const time = context.currentTime;
   for (const [source, gain] of activeEffects) {
@@ -228,6 +240,25 @@ export function payoutSound() {
   noise(.22, .21, .075, 2750, .72);
 }
 
+export function giftVictorySound(impact) {
+  if (muted || context?.state !== 'running') return;
+  duck(impact + .78, .54);
+  if (impact) {
+    [392, 493.88, 587.33].forEach((note, index) => {
+      const time = Math.max(0, impact - (3 - index) * .077);
+      tone(note, time, .28, .12);
+      tone(note * 2.76, time, .12, .028);
+    });
+  }
+  [392, 493.88, 587.33, 783.99].forEach((note, index) => {
+    tone(note, impact + index * .014, .58, index === 3 ? .13 : .067);
+  });
+  tone(196, impact, .43, .14);
+  tone(102, impact, .19, .15, 'sine', 51);
+  tone(783.99 * 2.76, impact + .042, .18, .031);
+  tone(1174.66, impact + .19, .43, .05);
+}
+
 export function bonusOpeningSound(beats) {
   duck(beats.at(-1) / 1000 - .06);
   noise(.015, .65, .086, 970, .66);
@@ -252,32 +283,18 @@ export function slotEntrySound() {
   });
 }
 
-function playEffect(buffer) {
+export async function playSantaLaugh() {
+  if (muted || santaSource || context?.state !== 'running') return;
+  await preloadEffect(santaGreeting);
+  if (muted || santaSource || context.state !== 'running' || !santaGreeting.buffer) return;
   const source = context.createBufferSource();
-  const gain = context.createGain();
-  source.buffer = buffer;
-  source.connect(gain).connect(effectsBus);
-  trackEffect(source, gain);
+  source.buffer = santaGreeting.buffer;
+  source.connect(effectsBus);
+  source.addEventListener('ended', () => {
+    santaSource = undefined;
+    updateMusicVolume();
+  }, { once: true });
   source.start();
-}
-
-export function playSantaLaugh() {
-  if (muted || context?.state !== 'running' || !santaGreeting.buffer) return;
-  duck(santaGreeting.buffer.duration);
-  playEffect(santaGreeting.buffer);
-}
-
-export function winSound() {
-  duck(2);
-  noise(0, 1.78, .14, 1040, .62);
-  for (const [i, hz] of [392, 392, 523.25, 587.33, 523.25].entries()) {
-    const delay = i * .24;
-    for (const detune of [.989, 1, 1.014]) {
-      tone(hz * detune, delay, .39, .061, 'triangle');
-      tone(hz * detune / 2, delay, .35, .036, 'triangle');
-    }
-    tone(hz * 1.997, delay, .23, .052);
-  }
-  for (const hz of [130.81, 261.63, 329.63, 392, 523.25]) tone(hz, 1.04, .85, .063);
-  for (let i = 0; i < 5; i++) noise(1.34 + i * .066, .078, .08, 2350, .84);
+  santaSource = source;
+  updateMusicVolume();
 }

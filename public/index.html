@@ -1,14 +1,14 @@
 <!doctype html>
-<html lang="it">
+<html lang="it" data-site-base="{{site_base}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#170e13">
   <meta name="description" content="Fai girare la slot e scopri a chi portare un regalo.">
   <title>Secret Santa Slot</title>
-  <link rel="icon" href="/favicon.svg?v=cappello-grande" type="image/svg+xml">
-  <link rel="stylesheet" href="/style.css?v=pupazzo-grande">
-  <script type="module" src="/app.js?v=layout-partecipanti"></script>
+  <link rel="icon" href="{{site_base}}/favicon.svg?v=cappello-grande" type="image/svg+xml">
+  <link rel="stylesheet" href="{{site_base}}/style.css?v=mirino-fotocamera">
+  <script type="module" src="{{site_base}}/app.js?v=mirino-fotocamera"></script>
 </head>
 <body>
   <div class="bonus-atmosphere" aria-hidden="true"></div>
@@ -25,8 +25,8 @@
       </div>
       <div class="startup-console" id="startup-console" hidden>
         <nav id="startup-home" class="startup-actions" aria-label="Secret Santa" hidden>
-          <a id="open-create" class="startup-go" href="/crea">CREA UN SECRET SANTA</a>
-          <a id="open-join" class="startup-go startup-secondary" href="/partecipa">HAI GIÀ UN CODICE?</a>
+          <a id="open-create" class="startup-go" href="{{site_base}}/crea">CREA UN SECRET SANTA</a>
+          <a id="open-join" class="startup-go startup-secondary" href="{{site_base}}/partecipa">HAI GIÀ UN CODICE?</a>
         </nav>
         <button id="startup-go" class="startup-go" type="button" hidden>AVVIA</button>
         <div id="startup-loading" hidden>
@@ -44,12 +44,12 @@
               <h3 id="group-roster-title">Partecipanti</h3>
               <output id="group-participant-count" aria-label="0 partecipanti" role="status">0</output>
             </div>
-            <p>Inserisci un nome diverso per ogni partecipante.</p>
             <div id="group-names" class="group-names"></div>
+            <p id="group-roster-error" class="group-error" role="status" hidden></p>
             <p id="group-duplicate-count" class="group-error" role="status" hidden></p>
           </section>
           <section class="group-exclusion-section" aria-labelledby="group-exclusions-toggle">
-            <button id="group-exclusions-toggle" class="startup-go" type="button" aria-expanded="false" aria-controls="group-exclusions">Esclusioni</button>
+            <button id="group-exclusions-toggle" class="startup-go group-section-toggle" type="button" aria-expanded="false" aria-controls="group-exclusions">Esclusioni</button>
             <div id="group-exclusions" class="group-exclusions" hidden>
               <div id="group-exclusion-overview" class="exclusion-view">
                 <p id="group-exclusion-warning" class="group-error" role="status" hidden></p>
@@ -79,8 +79,37 @@
               </section>
             </div>
           </section>
+          <section class="group-exclusion-section" aria-labelledby="group-exchange-toggle">
+            <button id="group-exchange-toggle" class="startup-go group-section-toggle" type="button" aria-expanded="false" aria-controls="group-exchange">Informazioni facoltative</button>
+            <div id="group-exchange" class="group-exchange-fields" hidden>
+              <label>Budget
+                <input id="group-budget" name="budget" type="text" maxlength="40" placeholder="Es. 20 €">
+              </label>
+              <div class="calendar-field">
+                <label id="group-date-label" for="group-date-toggle">Data dello scambio</label>
+                <button id="group-date-toggle" class="player-picker" type="button" aria-labelledby="group-date-label group-date-value"
+                  aria-expanded="false" aria-controls="group-calendar"><span id="group-date-value">gg/mm/aaaa</span></button>
+                <input id="group-exchange-date" name="date" type="hidden">
+              </div>
+              <div id="group-calendar" class="group-calendar" hidden>
+                <div class="calendar-heading">
+                  <button id="group-calendar-prev" type="button" aria-label="Mese precedente">‹</button>
+                  <strong id="group-calendar-month" aria-live="polite"></strong>
+                  <button id="group-calendar-next" type="button" aria-label="Mese successivo">›</button>
+                </div>
+                <div class="calendar-week" aria-hidden="true">
+                  <span>Lun</span><span>Mar</span><span>Mer</span><span>Gio</span><span>Ven</span><span>Sab</span><span>Dom</span>
+                </div>
+                <div id="group-calendar-days" class="calendar-days" role="group" aria-labelledby="group-calendar-month"></div>
+                <button id="group-calendar-clear" class="calendar-clear" type="button" hidden>Rimuovi data</button>
+              </div>
+            </div>
+          </section>
           <p id="group-create-error" class="group-error" role="status" hidden></p>
-          <button id="group-create-submit" class="startup-go" type="submit">CREA LA LISTA</button>
+          <button id="group-create-submit" class="startup-go" type="submit">
+            <span id="group-create-label">CREA LA LISTA</span>
+            <span class="group-submit-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          </button>
         </form>
         <div id="group-created" class="group-form" hidden>
           <output id="group-created-count" class="group-list-count"></output>
@@ -103,7 +132,7 @@
           </button>
           <input id="group-copy-fallback" class="group-copy-fallback" type="text" aria-label="Testo da copiare" readonly hidden>
           <p id="group-copy-status" class="group-copy-toast" role="status" aria-atomic="true"></p>
-          <a id="enter-created-group" class="startup-go startup-secondary" href="/partecipa">PARTECIPA</a>
+          <a id="enter-created-group" class="startup-go startup-secondary" href="{{site_base}}/partecipa">PARTECIPA</a>
         </div>
         <div class="menu-footer">
           <button type="button" class="menu-link">Menu</button>
@@ -123,6 +152,9 @@
         </div>
       </section>
     </div>
+    <footer class="startup-privacy">
+      <a class="privacy-link" href="{{site_base}}/privacy" target="_blank" rel="noopener" data-privacy-link>Informativa privacy</a>
+    </footer>
   </div>
   <div id="bonus-burst" class="bonus-burst" aria-hidden="true" hidden>
     <div class="burst-beams"></div>
@@ -148,8 +180,17 @@
                     <stop offset=".47" stop-color="#f8fbff"/>
                     <stop offset="1" stop-color="#d2dfec"/>
                   </linearGradient>
+                  <linearGradient id="bonus-snowcap-shade" x2="0" y2="100%">
+                    <stop stop-color="#fffdf8"/>
+                    <stop offset=".53" stop-color="#f2fbff"/>
+                    <stop offset="1" stop-color="#88b3cf"/>
+                  </linearGradient>
                 </defs>
-                <path fill="url(#snowcap-shade)" d="M1 17C3 12 20 9 44 10C76 11 89 3 127 3C167 2 185 9 220 9C244 9 257 5 282 6C306 7 333 11 357 8C382 4 397 0 429 2C463 2 480 9 509 9C534 9 552 5 574 7C608 8 635 12 639 18C641 23 622 25 598 25C557 24 537 27 505 27C472 28 451 24 418 25C378 25 366 29 330 29C290 30 277 26 244 26C211 25 191 29 156 28C120 28 104 25 79 25C53 24 37 26 17 24C7 23 0 21 1 17Z"/>
+                <path class="base-snowdrift" fill="url(#snowcap-shade)" d="M1 17C3 12 20 9 44 10C76 11 89 3 127 3C167 2 185 9 220 9C244 9 257 5 282 6C306 7 333 11 357 8C382 4 397 0 429 2C463 2 480 9 509 9C534 9 552 5 574 7C608 8 635 12 639 18C641 23 622 25 598 25C557 24 537 27 505 27C472 28 451 24 418 25C378 25 366 29 330 29C290 30 277 26 244 26C211 25 191 29 156 28C120 28 104 25 79 25C53 24 37 26 17 24C7 23 0 21 1 17Z"/>
+                <g class="bonus-snowdrift">
+                  <path fill="url(#bonus-snowcap-shade)" d="M1 18C5 13 25 12 51 12C77 12 90 5 112 4C143 2 162 12 192 11C220 10 230 7 248 8C270 9 282 14 309 11C340 7 356 4 381 5C410 6 418 12 448 11C474 10 479 2 512 2C544 2 553 10 578 11C608 12 636 15 639 19C643 25 620 27 599 26C577 24 558 29 530 29C495 29 471 24 438 25C410 26 390 30 367 28C341 25 323 24 300 26C275 29 257 27 230 24C204 21 188 26 159 28C127 30 109 26 78 24C53 23 38 27 21 25C6 24 0 21 1 18Z"/>
+                  <path fill="#fffdf6" opacity=".8" d="M74 13C92 11 98 7 117 7C136 7 145 10 151 13C127 10 107 12 100 15C88 16 81 15 74 13ZM341 12C356 9 368 7 385 8C399 9 408 12 415 13C389 11 370 12 355 15C349 15 343 14 341 12ZM476 12C490 9 496 5 515 5C535 5 545 10 553 13C531 12 518 10 503 12C491 15 484 14 476 12Z"/>
+                </g>
               </svg>
             </div>
             <div id="snowman" class="snowman">
@@ -165,17 +206,15 @@
             <div class="marquee">
               <span class="marquee-star" aria-hidden="true">✦</span>
               <strong id="marquee-title">SLOT DEL<br>SECRET SANTA</strong>
-              <span class="marquee-bonus-label">BONUS</span>
               <span class="marquee-star" aria-hidden="true">✦</span>
             </div>
             <div class="reel-frame" id="reel-frame" hidden>
-              <div class="reel-board">
+              <div class="reel-board" id="reel-board">
                 <div id="reels" class="reels" aria-label="Tre rulli di tre simboli"></div>
                 <svg id="payout-lines" class="payout-lines" viewBox="0 0 300 300" preserveAspectRatio="none" aria-hidden="true"></svg>
               </div>
               <div id="shot-award" class="shot-award" aria-hidden="true" hidden></div>
               <div id="bonus-transition" class="bonus-transition" aria-hidden="true" hidden></div>
-              <article class="gift-result" id="receipt" aria-label="Il tuo Secret Santa" hidden></article>
             </div>
             <div class="deck">
               <div class="status" id="status" role="status">Apertura della slot…</div>
@@ -201,9 +240,12 @@
                   <svg class="spin-arrows" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M13 44A37 37 0 0 1 82 32m-3-15 5 17-17-2M87 56A37 37 0 0 1 18 68m3 15-5-17 17 2"/>
                   </svg>
+                  <svg class="spin-mobile-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path class="spin-mobile-play" d="M8 5a1 1 0 0 0-1.5.87v12.26A1 1 0 0 0 8 19l10.5-6.13a1 1 0 0 0 0-1.74Z"/>
+                    <rect class="spin-mobile-stop" x="5.5" y="5.5" width="13" height="13" rx="1.5"/>
+                  </svg>
                   <span id="play-label">SPIN</span>
                 </button>
-                <button id="replay-play" class="play" type="button" hidden>RIGIOCA</button>
               </div>
               <button type="button" id="change-player" class="change-player" hidden></button>
             </div>
@@ -212,23 +254,24 @@
               <span class="meter-item meter-balance" role="status"><span>Saldo</span><strong id="credit-balance"></strong></span>
               <span class="meter-item"><span>Bet</span><strong id="credit-bet"></strong></span>
             </div>
+            <article class="gift-result" id="receipt" aria-label="Il tuo Secret Santa" hidden></article>
           </div>
           <div class="lever" aria-hidden="true"><span></span></div>
         </div>
         <div class="menu-footer">
+          <button type="button" id="replay-play" class="replay-link" hidden>Rigioca</button>
           <button type="button" id="return-to-menu" class="menu-link">Menu</button>
         </div>
       </section>
-      <div id="confetti" class="confetti" aria-hidden="true"></div>
     </div>
     <section id="admin" class="admin" hidden aria-labelledby="admin-title">
       <div class="eyebrow"><span aria-hidden="true">✧</span> SECRET SANTA DEGLI AMICI</div>
       <h1 id="admin-title">Organizzatore</h1>
       <p id="admin-message" role="status">Caricamento…</p>
-      <a class="button secondary" id="admin-signin" href="/signin-with-chatgpt?return_to=%2Forganizzatore" target="_top" hidden>Accedi con ChatGPT</a>
+      <a class="button secondary" id="admin-signin" href="/signin-with-chatgpt?return_to={{sign_in_return}}" target="_top" hidden>Accedi con ChatGPT</a>
       <div id="admin-panel" hidden>
         <section class="admin-card">
-          <div class="admin-card-header"><h2>Partecipanti</h2><button class="button secondary" id="copy-shared-link" type="button">Copia link comune</button></div>
+          <h2>Partecipanti</h2>
           <div id="participant-list"></div>
           <form id="add-participant" class="admin-form">
             <label>Nome<input type="text" name="name" maxlength="60" required></label>
@@ -244,9 +287,66 @@
             <button type="submit" class="button secondary">Salva</button>
           </form>
         </section>
+        <section class="admin-card">
+          <h2>Rimuovi una foto da un gruppo</h2>
+          <form id="remove-group-portrait" class="admin-form">
+            <label>Codice del gruppo <input name="code" maxlength="10" autocapitalize="characters" required></label>
+            <label>Nome <input name="name" maxlength="60" required></label>
+            <button type="submit" class="button secondary">Rimuovi foto</button>
+          </form>
+          <p id="remove-group-portrait-status" role="status"></p>
+        </section>
         <button id="open-draw" type="button" class="button">Apri estrazione</button>
       </div>
     </section>
   </main>
+  <dialog id="portrait-dialog" class="portrait-dialog" aria-labelledby="portrait-title">
+    <div class="portrait-header">
+      <h2 id="portrait-title">Condivisione delle foto</h2>
+    </div>
+    <div id="portrait-sharing">
+      <p id="portrait-notice">Le foto sono facoltative. Chi entra nel gruppo può vedere i ritagli.</p>
+      <label class="portrait-permission">
+        <input id="portrait-permission" type="checkbox" aria-describedby="portrait-notice">
+        Ho il permesso delle persone ritratte di condividere le foto con il gruppo.
+      </label>
+    </div>
+    <div id="portrait-source" class="portrait-actions">
+      <button id="portrait-choose" class="startup-go startup-secondary" type="button" disabled>Scegli foto</button>
+      <button id="portrait-camera" class="startup-go startup-secondary" type="button" disabled>Fotocamera</button>
+    </div>
+    <input id="portrait-file" type="file" accept="image/*,.heic,.heif" hidden>
+    <input id="portrait-native-camera" type="file" accept="image/*" capture="user" hidden>
+    <div id="portrait-capture" hidden>
+      <video id="portrait-video" autoplay muted playsinline aria-label="Anteprima della fotocamera"></video>
+      <div class="portrait-camera-controls">
+        <button id="portrait-snap" type="button" aria-label="Scatta foto" title="Scatta foto" disabled></button>
+        <button id="portrait-camera-switch" type="button" aria-label="Passa alla fotocamera posteriore" title="Passa alla fotocamera posteriore" disabled>
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 5v5h-5M4 19v-5h5"/>
+            <path d="M4.6 9a8 8 0 0 1 13.2-3.2L20 8M4 16l2.2 2.2A8 8 0 0 0 19.4 15"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+    <div id="portrait-crop" hidden>
+      <p class="portrait-crop-tip">Centra il viso con zoom e trascinamento.</p>
+      <p class="portrait-touch-tip">Trascina la foto con un dito. Usa due dita per lo zoom.</p>
+      <canvas id="portrait-canvas" width="360" height="360" role="img" aria-label="Anteprima del ritaglio tondo"></canvas>
+      <label>Zoom <input id="portrait-zoom" type="range" min="1" max="4" step="0.01" value="1"></label>
+      <div class="portrait-actions">
+        <label>Orizzontale <input id="portrait-x" type="range" min="-100" max="100" value="0"></label>
+        <label>Verticale <input id="portrait-y" type="range" min="-100" max="100" value="0"></label>
+      </div>
+      <button id="portrait-confirm" class="startup-go" type="button">Usa la foto</button>
+    </div>
+    <p id="portrait-progress" role="status" hidden></p>
+    <p id="portrait-error" class="group-error" role="status" hidden></p>
+    <div class="portrait-footer">
+      <button id="portrait-close" class="portrait-text-action" type="button">Annulla</button>
+      <button id="portrait-change" class="portrait-text-action" type="button" hidden>Cambia foto</button>
+      <button id="portrait-remove" class="portrait-text-action" type="button" hidden>Rimuovi foto</button>
+    </div>
+  </dialog>
 </body>
 </html>

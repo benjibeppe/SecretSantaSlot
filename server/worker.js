@@ -1,8 +1,9 @@
-import { assignment, normalizeName, randomInt, randomPlan, resultFor } from '../public/game.js';
+import { assignment, BONUS_FILLER, MIN_GROUP_SIZE, normalizeName, randomInt, randomPlan, resultFor } from '../public/game.js';
 
 const headers = {
   'cache-control': 'no-store',
   'referrer-policy': 'no-referrer',
+  'permissions-policy': 'camera=(self), microphone=()',
   'x-content-type-options': 'nosniff',
   'content-security-policy': "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; connect-src 'self'",
 };
@@ -11,7 +12,11 @@ const types = {
   css: 'text/css; charset=utf-8', webp: 'image/webp', svg: 'image/svg+xml',
   woff2: 'font/woff2', mp3: 'audio/mpeg',
 };
-const photos = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/avif']);
+const photoTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/avif']);
+const MiB = 1024 * 1024;
+const groupPhotoLimit = 12 * MiB;
+const groupPhotoBatchSize = 6;
+const portraitPhases = new Set(['trigger', 'bonus', 'done']);
 const json = (body, status = 200) =>
   Response.json(body, { status, headers });
 
@@ -66,7 +71,10 @@ const tokenPattern = /^[a-f0-9]{64}$/;
 const playerCookie = 'secret_santa_player';
 const groupAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const groupPattern = /^[A-HJ-NP-Z2-9]{10}$/;
-const openedGroup = { opened: 1, budget: '', exchange_date: '' };
+const groupRetentionDays = 180;
+const secretSantaPath = '/secretsantaslot';
+const retentionSweepInterval = 10 * 60 * 1000;
+let nextRetentionSweep = 0;
 const testNames = ['Giulia', 'Matteo', 'Chiara', 'Lorenzo', 'Sofia'];
 function token() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
@@ -90,9 +98,10 @@ async function playerFor(request, env, code) {
   requireThat(player, 401, 'Inserisci il tuo nome per giocare.');
   return player;
 }
-function nameSession(request, body, key = '', code) {
+function nameSession(request, body, key = '', code, expiresAt = null) {
   const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
-  const expiry = key ? (code ? '; Max-Age=31536000' : '') : '; Max-Age=0';
+  const maxAge = expiresAt === null ? 31536000 : Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
+  const expiry = key ? (code ? '; Max-Age=' + maxAge : '') : '; Max-Age=0';
   return Response.json(body, {
     headers: { ...headers, 'set-cookie': sessionCookie(code) + '=' + key + '; Path=/; HttpOnly; SameSite=Lax' + secure + expiry },
   });
@@ -103,41 +112,77 @@ function requireOrganizer(request, env) {
   requireThat(email && email === env.ORGANIZER_EMAIL?.trim().toLowerCase(),
     403, 'Questo pannello è riservato all’organizzatore.');
 }
-const photoUrl = id => '/api/photos/' + id;
-async function state(env, player, event) {
+const photoUrl = (id, code) => '/api/photos/' + id + (code ? '?gruppo=' + code : '');
+function visibleSpin(serialized, player) {
+  const result = JSON.parse(serialized);
+  if (result.phase !== 'bonus') return result;
+  // Spins recorded before the player was excluded may still contain their symbol.
+  const hideSelf = id => id === player.id ? BONUS_FILLER : id;
+  result.cells = result.cells.map(hideSelf);
+  if (result.board) result.board = result.board.map(column => column.map(hideSelf));
+  return result;
+}
+
+async function state(env, player, event, preview = false) {
   const info = { name: player.name, phase: event.opened ? player.phase : 'waiting' };
   if (!event.opened) return info;
-  const [{ results }, { shots }] = await Promise.all([
-    sql(env, 'SELECT id, name FROM participants WHERE group_code IS ? ORDER BY name, id', player.group_code).all(),
+  const roster = sql(env, 'SELECT id, name, photo_key FROM participants WHERE group_code IS ? AND id<>? ORDER BY name, id',
+    player.group_code, player.id).all();
+  const [{ results }, { shots }, nextSpin] = await Promise.all([
+    roster,
     sql(env, `SELECT COALESCE(SUM(json_array_length(result,'$.payouts')), 0) AS shots
       FROM spin_results WHERE participant_id=? AND phase='base' AND number<=?`,
       player.id, player.base_count).first(),
+    preview ? previewNextSpin(env, player, roster) : undefined,
   ]);
   return {
     ...info,
     baseCount: player.base_count,
     bonusCount: player.bonus_count,
     shots,
-    last: player.last_result ? JSON.parse(player.last_result) : null,
-    faces: results.map(({ id, name }, index) => player.group_code
-      ? { id, name, initials: Array.from(name)[0].toLocaleUpperCase('it-IT'), hue: (index * 137 + 340) % 360 }
-      : { id, name, photo: photoUrl(id) }),
+    ...(nextSpin && { nextSpin }),
+    last: player.last_result ? visibleSpin(player.last_result, player) : null,
+    faces: results.map(({ id, name, photo_key }, index) => ({
+      id, name, initials: Array.from(name)[0].toLocaleUpperCase('it-IT'), hue: (index * 137 + 340) % 360,
+      ...(photo_key && (!player.group_code || portraitPhases.has(player.phase)) && {
+        photo: photoUrl(id, player.group_code),
+      }),
+    })),
     receipt: player.phase === 'done'
       ? { id: player.recipient_id, budget: event.budget, date: event.exchange_date }
       : null,
   };
 }
 
+function validateExchangeDetails(budget, date) {
+  requireThat(typeof budget === 'string' && budget.length <= 40, 400, 'Il budget può contenere al massimo 40 caratteri.');
+  requireThat(typeof date === 'string' && (!date || (/^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    new Date(date + 'T12:00:00Z').toJSON()?.slice(0, 10) === date)), 400, 'Inserisci una data di scambio valida.');
+}
+
 async function createGroup(request, env) {
-  const data = await request.json();
-  requireThat(Array.isArray(data?.names) && data.names.length >= 2, 400, 'Aggiungi almeno due partecipanti.');
+  const multipart = request.headers.get('content-type')?.startsWith('multipart/form-data;');
+  let form;
+  let data;
+  try {
+    const body = await readBoundedBody(request, multipart ? groupPhotoLimit + MiB : MiB);
+    form = multipart ? await body.formData() : null;
+    data = form ? JSON.parse(form.get('group')) : await body.json();
+  } catch (error) {
+    if (error instanceof RequestError) throw error;
+    throw new RequestError(400, 'La lista non è valida.');
+  }
+  requireThat(Array.isArray(data?.names) && data.names.length >= MIN_GROUP_SIZE, 400, 'Aggiungi almeno tre partecipanti.');
+  const { budget = '', date = '' } = data;
+  validateExchangeDetails(budget, date);
   requireThat(data.names.every(name => typeof name === 'string' && name.trim() && name.length <= 60),
     400, 'Ogni nome deve avere da 1 a 60 caratteri.');
   const names = data.names.map(name => name.trim().replace(/\s+/gu, ' '));
-  requireThat(new Set(names.map(normalizeName)).size === names.length,
+  const keys = names.map(normalizeName);
+  requireThat(new Set(keys).size === names.length,
     409, 'Ogni partecipante deve avere un nome diverso. Cambia i nomi ripetuti.');
   const ids = names.map(() => crypto.randomUUID());
-  const idByName = new Map(names.map((name, index) => [normalizeName(name), ids[index]]));
+  const idByName = new Map(keys.map((key, index) => [key, ids[index]]));
   const exclusions = data.exclusions === undefined ? [] : data.exclusions;
   requireThat(Array.isArray(exclusions) && exclusions.every(pair => Array.isArray(pair) && pair.length === 2
     && pair.every(name => typeof name === 'string' && name.length <= 60 && idByName.has(normalizeName(name)))
@@ -147,25 +192,113 @@ async function createGroup(request, env) {
   const recipients = assignment(ids, blocked);
   requireThat(recipients, 409, 'Con queste esclusioni il sorteggio non è possibile. Rimuovine almeno una e riprova.');
   const players = names.map((name, i) => ({
-    id: ids[i], name, key: normalizeName(name), invite: token(), recipient: recipients[i], ...randomPlan(),
+    id: ids[i], name, key: keys[i], invite: token(), recipient: recipients[i], ...randomPlan(),
   }));
   const code = Array.from({ length: 10 }, () => groupAlphabet[randomInt(groupAlphabet.length)]).join('');
-  await env.DB.batch([
-    sql(env, 'INSERT INTO secret_santa_groups (code) VALUES (?)', code),
-    sql(env, `INSERT INTO participants
-      (id,name,nickname_key,invite_key,recipient_id,trigger_at,win_at,group_code)
-      SELECT value->>'$.id',value->>'$.name',value->>'$.key',value->>'$.invite',
-        value->>'$.recipient',value->>'$.triggerAt',value->>'$.winAt',? FROM json_each(?)`,
-      code, JSON.stringify(players)),
-  ]);
+  const now = Date.now();
+  const expiresAt = now + groupRetentionDays * 86400000;
+  const uploads = [];
+  if (form) {
+    requireThat(form.getAll('group').length === 1, 400, 'La lista non è valida.');
+    const uploadedFields = new Set();
+    let total = 0;
+    for (const [field, file] of form) {
+      if (field === 'group') continue;
+      const match = /^photo-(0|[1-9]\d*)$/.exec(field);
+      const player = match && players[Number(match[1])];
+      requireThat(player && !uploadedFields.has(field) && file instanceof File
+        && file.type === 'image/jpeg' && file.size > 3 && file.size <= 512 * 1024,
+      400, 'Una foto non è valida. Riapri il ritaglio e confermala di nuovo.');
+      const prefix = new Uint8Array(await file.slice(0, 3).arrayBuffer());
+      requireThat(prefix[0] === 255 && prefix[1] === 216 && prefix[2] === 255, 400, 'Ritaglia di nuovo la foto in formato JPG.');
+      total += file.size;
+      uploadedFields.add(field);
+      uploads.push({ player, file });
+    }
+    requireThat(!uploads.length || data.photoPermission === true, 400, 'Conferma di poter condividere le foto.');
+    requireThat(total <= groupPhotoLimit, 413, 'Le foto occupano troppo spazio. Prova a caricarne meno.');
+  }
+  const stored = [];
+  try {
+    for (let offset = 0; offset < uploads.length; offset += groupPhotoBatchSize) {
+      const batch = uploads.slice(offset, offset + groupPhotoBatchSize);
+      // Wait for all writes in the batch before deciding which objects to clean up.
+      const results = await Promise.allSettled(batch.map(async ({ player, file }) => {
+        player.photoKey = await upload(env, file, player.id);
+        stored.push(player.photoKey);
+      }));
+      const failure = results.find(result => result.status === 'rejected');
+      if (failure) throw failure.reason;
+    }
+    await env.DB.batch([
+      sql(env, `INSERT INTO secret_santa_groups (code, expires_at, portrait_confirmed_at, budget, exchange_date)
+        VALUES (?, ?, ?, ?, ?)`, code, expiresAt, uploads.length ? now : null, budget.trim(), date),
+      sql(env, `INSERT INTO participants
+        (id,name,nickname_key,invite_key,recipient_id,trigger_at,win_at,group_code,photo_key)
+        SELECT value->>'$.id',value->>'$.name',value->>'$.key',value->>'$.invite',
+          value->>'$.recipient',value->>'$.triggerAt',value->>'$.winAt',?,value->>'$.photoKey' FROM json_each(?)`,
+        code, JSON.stringify(players)),
+    ]);
+  } catch (error) {
+    await Promise.allSettled(stored.map(key => env.BUCKET.delete(key)));
+    throw error;
+  }
   return json({ code }, 201);
 }
 
-async function identify(request, env, code) {
+async function readBoundedBody(request, limit) {
+  const message = 'La lista o le foto occupano troppo spazio.';
+  requireThat(Number(request.headers.get('content-length')) <= limit, 413, message);
+  if (!request.body) return new Response();
+
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      total += chunk.value.byteLength;
+      if (total > limit) {
+        await reader.cancel();
+        throw new RequestError(413, message);
+      }
+      chunks.push(chunk.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return new Response(new Blob(chunks), {
+    headers: { 'content-type': request.headers.get('content-type') || 'application/json' },
+  });
+}
+
+async function purgeExpiredGroups(env, now = Date.now()) {
+  const { results } = await sql(env, `SELECT code FROM secret_santa_groups
+    WHERE expires_at<=? ORDER BY expires_at LIMIT 10`, now).all();
+  for (const { code } of results) {
+    const { results: portraits } = await sql(env, 'SELECT photo_key FROM participants WHERE group_code=? AND photo_key IS NOT NULL', code).all();
+    await Promise.all(portraits.map(({ photo_key }) => env.BUCKET.delete(photo_key)));
+    await env.DB.batch([
+      sql(env, 'DELETE FROM spin_results WHERE participant_id IN (SELECT id FROM participants WHERE group_code=?)', code),
+      sql(env, 'DELETE FROM participants WHERE group_code=?', code),
+      sql(env, 'DELETE FROM secret_santa_groups WHERE code=?', code),
+    ]);
+  }
+  return results.length;
+}
+
+async function requireCurrentGroup(env, code) {
+  const group = await sql(env, 'SELECT code, expires_at, budget, exchange_date, 1 AS opened FROM secret_santa_groups WHERE code=?', code).first();
+  requireThat(group, 404, 'Codice non trovato. Controlla il codice e riprova.');
+  requireThat(group.expires_at === null || group.expires_at > Date.now(), 410, 'Il gruppo è scaduto.');
+  return group;
+}
+
+async function identify(request, env, group, preview) {
   const { name } = await request.json();
   requireThat(typeof name === 'string' && name.trim().length > 0 && name.length <= 60,
     400, 'Scrivi il tuo nome come compare nella lista.');
-  if (code) {
+  if (group) {
+    const { code } = group;
     const key = playerKey(request, code);
     requireThat(tokenPattern.test(key || ''), 401, 'Riapri il gruppo con il suo codice.');
     const nameKey = normalizeName(name);
@@ -176,39 +309,36 @@ async function identify(request, env, code) {
     const player = claimed || await sql(env, 'SELECT * FROM participants WHERE group_code=? AND claim_key=?', code, key).first();
     requireThat(player && player.nickname_key === nameKey, 409,
       'Questo nome non è più disponibile. Scegline uno dalla lista aggiornata.');
-    return json(await state(env, player, openedGroup));
+    return json(await state(env, player, group, preview));
   }
   const event = await selectEvent(env);
   requireThat(event.opened, 409, 'L’estrazione non è ancora aperta.');
-  const { results } = await sql(env, 'SELECT * FROM participants WHERE group_code IS NULL').all();
-  const normalized = normalizeName(name);
-  const players = results.filter(player => normalizeName(player.name) === normalized);
-  requireThat(players.length === 1, 404, 'Nome non trovato. Usa il nome esatto della lista.');
-  const [player] = players;
-  return nameSession(request, await state(env, player, event), player.invite_key);
+  const player = await playerFor(request, env);
+  requireThat(normalizeName(player.name) === normalizeName(name), 403, 'Usa il tuo link personale.');
+  return nameSession(request, await state(env, player, event, preview), player.invite_key);
 }
 
-async function playerOptions(request, env, code) {
-  if (code) {
-    requireThat(await sql(env, 'SELECT code FROM secret_santa_groups WHERE code=?', code).first(),
-      404, 'Codice non trovato. Controlla il codice e riprova.');
+async function playerOptions(request, env, group) {
+  if (group) {
+    const { code, expires_at: expiresAt } = group;
     const { results } = await sql(env, 'SELECT name FROM participants WHERE group_code=? AND claim_key IS NULL ORDER BY name COLLATE NOCASE', code).all();
     const options = { testing: false, names: results.map(row => row.name) };
-    return tokenPattern.test(playerKey(request, code) || '') ? json(options) : nameSession(request, options, token(), code);
+    return tokenPattern.test(playerKey(request, code) || '') ? json(options) : nameSession(request, options, token(), code, expiresAt);
   }
   const event = await selectEvent(env);
   if (!event.opened) return json({ testing: true, names: testNames });
-  const { results } = await sql(env, 'SELECT name FROM participants WHERE group_code IS NULL ORDER BY name COLLATE NOCASE').all();
-  return json({ testing: false, names: results.map(row => row.name) });
+  return json({ testing: false, names: [] });
 }
 
-async function prepareSpinResult(env, player, phase, number, counter) {
+async function prepareSpinResult(env, player, phase, number, counter, roster) {
   const stored = () => sql(env, 'SELECT result FROM spin_results WHERE participant_id=? AND phase=? AND number=?',
     player.id, phase, number).first();
-  const existing = await stored();
-  if (existing) return existing.result;
+  if (!roster) {
+    const existing = await stored();
+    if (existing) return existing.result;
+  }
   const faces = phase === 'bonus'
-    ? (await sql(env, 'SELECT id FROM participants WHERE group_code IS ?', player.group_code).all()).results
+    ? (await (roster || sql(env, 'SELECT id FROM participants WHERE group_code IS ? AND id<>?', player.group_code, player.id).all())).results
     : [];
   const plan = { triggerAt: player.trigger_at, winAt: player.win_at };
   const result = resultFor(phase, number, plan, faces, player.recipient_id);
@@ -220,16 +350,30 @@ async function prepareSpinResult(env, player, phase, number, counter) {
   return original.result;
 }
 
-async function game(request, env, action, code) {
-  let player = await playerFor(request, env, code);
-  const event = code ? openedGroup : await selectEvent(env);
-  if (!action) return json(await state(env, player, event));
+async function previewNextSpin(env, player, roster) {
+  const { phase } = player;
+  if (phase !== 'base' && phase !== 'bonus') return;
+  const counter = phase === 'base' ? 'base_count' : 'bonus_count';
+  const number = player[counter] + 1;
+  try {
+    const result = await prepareSpinResult(env, player, phase, number, counter, roster);
+    return { phase, number, result: visibleSpin(result, player) };
+  } catch (error) {
+    // The usual spin endpoint can recover if a second tab advanced the game.
+    if (!(error instanceof RequestError) || error.status !== 409) console.error(error);
+  }
+}
+
+async function game(request, env, action, group, preview) {
+  let player = await playerFor(request, env, group?.code);
+  const event = group || await selectEvent(env);
+  if (!action) return json(await state(env, player, event, preview));
   requireThat(event.opened, 409, 'L’estrazione non è ancora aperta.');
   if (action === 'enter') {
     await sql(env, "UPDATE participants SET phase='bonus' WHERE id=? AND phase='trigger'", player.id).run();
     player = await sql(env, 'SELECT * FROM participants WHERE id=?', player.id).first();
     requireThat(['bonus', 'done'].includes(player.phase), 409, 'Aspetta il tris di Babbi Natale.');
-    return json(await state(env, player, event));
+    return json(await state(env, player, event, preview));
   }
 
   const { phase, number } = await request.json();
@@ -239,25 +383,26 @@ async function game(request, env, action, code) {
   const nextSpin = player.phase === phase && number === player[counter] + 1;
   if (action === 'prepare') {
     requireThat(nextSpin, 409, 'La partita è avanzata. Aggiorno i rulli.');
-    return json({ result: JSON.parse(await prepareSpinResult(env, player, phase, number, counter)) });
+    return json({ result: visibleSpin(await prepareSpinResult(env, player, phase, number, counter), player) });
   }
   if (nextSpin) {
     const result = await prepareSpinResult(env, player, phase, number, counter);
     const next = phase === 'base' && number === player.trigger_at ? 'trigger'
       : phase === 'bonus' && number === player.win_at ? 'done' : phase;
-    await sql(env, `UPDATE participants SET phase=?, ${counter}=?, last_result=?
-      WHERE id=? AND phase=? AND ${counter}=?`, next, number, result, player.id, phase, number - 1).run();
+    const updated = await sql(env, `UPDATE participants SET phase=?, ${counter}=?, last_result=?
+      WHERE id=? AND phase=? AND ${counter}=? RETURNING *`, next, number, result, player.id, phase, number - 1).first();
+    if (updated) return json({ state: await state(env, updated, event, preview), result: visibleSpin(result, player) });
   }
   player = await sql(env, `SELECT p.*, s.result AS spin_result FROM spin_results AS s
     JOIN participants AS p ON p.id=s.participant_id
     WHERE s.participant_id=? AND s.phase=? AND s.number<=p.${counter} AND s.number=?`, player.id, phase, number).first();
   requireThat(player, 409, 'La partita è avanzata. Aggiorno i rulli.');
-  return json({ state: await state(env, player, event), result: JSON.parse(player.spin_result) });
+  return json({ state: await state(env, player, event, preview), result: visibleSpin(player.spin_result, player) });
 }
 
-async function replayGame(request, env, code) {
-  const player = await playerFor(request, env, code);
-  const event = code ? openedGroup : await selectEvent(env);
+async function replayGame(request, env, group) {
+  const player = await playerFor(request, env, group?.code);
+  const event = group || await selectEvent(env);
   requireThat(event.opened && player.phase === 'done', 409, 'Completa la partita per rigiocarla.');
   const [final, { results }] = await Promise.all([
     state(env, player, event),
@@ -266,7 +411,7 @@ async function replayGame(request, env, code) {
   const rounds = { base: [], bonus: [] };
   for (const { phase, number, result } of results) {
     requireThat(number === rounds[phase].length + 1, 409, 'La registrazione della partita è incompleta.');
-    rounds[phase].push(JSON.parse(result));
+    rounds[phase].push(visibleSpin(result, player));
   }
   requireThat(rounds.base.length === final.baseCount && rounds.bonus.length === final.bonusCount,
     409, 'La registrazione della partita è incompleta.');
@@ -314,7 +459,7 @@ async function openDraw(env) {
 }
 
 async function upload(env, file, id) {
-  requireThat(photos.has(file.type) && file.size <= 5 * 1024 * 1024, 400,
+  requireThat(photoTypes.has(file.type) && file.size <= 5 * MiB, 400,
     'Scegli una foto JPG, PNG, WebP o AVIF da massimo 5 MB.');
   const key = id + '/' + crypto.randomUUID();
   await env.BUCKET.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
@@ -332,7 +477,7 @@ async function changeParticipant(request, env, action, id) {
   if (action === 'remove') {
     statement = sql(env, 'DELETE FROM participants WHERE id=? AND photo_key IS ? AND (SELECT opened FROM event WHERE id=1)=0', id, existing.photo_key);
   } else {
-    const form = await request.formData();
+    const form = await (await readBoundedBody(request, 5 * MiB + 8192)).formData();
     const name = String(form.get('name') || '').trim();
     requireThat(name.length >= 1 && name.length <= 60, 400, 'Inserisci un nome da 1 a 60 caratteri.');
     const { results } = await sql(env, 'SELECT id, name FROM participants WHERE group_code IS NULL').all();
@@ -375,10 +520,7 @@ async function organizer(request, env, parts) {
     if (action === 'open') await openDraw(env);
     else if (action === 'settings') {
       const { budget, date } = await request.json();
-      requireThat(typeof budget === 'string' && budget.length <= 40 &&
-        typeof date === 'string' && (!date || (/^\d{4}-\d{2}-\d{2}$/.test(date) &&
-          new Date(date + 'T12:00:00Z').toJSON()?.slice(0, 10) === date)),
-        400, 'Controlla budget e data.');
+      validateExchangeDetails(budget, date);
       await sql(env, 'UPDATE event SET budget=?,exchange_date=? WHERE id=1', budget.trim(), date).run();
     } else if (action === 'participant' || (action === 'remove' && id)) {
       await changeParticipant(request, env, action, id);
@@ -387,21 +529,47 @@ async function organizer(request, env, parts) {
   return json(await organizerState(env));
 }
 
-async function photo(request, env, id) {
-  if (playerKey(request)) {
+async function removeGroupPortrait(request, env) {
+  requireOrganizer(request, env);
+  const { code, name } = await request.json();
+  requireThat(typeof code === 'string' && groupPattern.test(code) && typeof name === 'string'
+    && name.length <= 60 && normalizeName(name), 400, 'Indica codice del gruppo e nome.');
+  const player = await sql(env, 'SELECT id, photo_key FROM participants WHERE group_code=? AND nickname_key=?',
+    code, normalizeName(name)).first();
+  requireThat(player, 404, 'Partecipante non trovato.');
+  if (player.photo_key) {
+    await env.BUCKET.delete(player.photo_key);
+    await sql(env, 'UPDATE participants SET photo_key=NULL WHERE id=? AND group_code=? AND photo_key=?',
+      player.id, code, player.photo_key).run();
+  }
+  return json({ ok: true });
+}
+
+async function photo(request, env, id, code) {
+  if (code) {
+    const player = await playerFor(request, env, code);
+    requireThat(player.id !== id && portraitPhases.has(player.phase), 404, 'Foto non disponibile.');
+  } else if (playerKey(request)) {
     await playerFor(request, env);
     requireThat((await selectEvent(env)).opened, 404, 'Foto non disponibile.');
   } else requireOrganizer(request, env);
-  const row = await sql(env, 'SELECT photo_key FROM participants WHERE id=?', id).first();
+  const row = await sql(env, 'SELECT photo_key FROM participants WHERE id=? AND group_code IS ?', id, code || null).first();
   requireThat(row?.photo_key, 404, 'Foto non disponibile.');
   const object = await env.BUCKET.get(row.photo_key);
   requireThat(object, 404, 'Foto non disponibile.');
   const type = object.httpMetadata?.contentType;
-  requireThat(photos.has(type), 404, 'Formato non disponibile.');
-  return new Response(object.body, { headers: { ...headers, 'content-type': type } });
+  requireThat(photoTypes.has(type), 404, 'Formato non disponibile.');
+  return new Response(object.body, {
+    headers: {
+      ...headers,
+      'cache-control': 'private, no-store',
+      'cross-origin-resource-policy': 'same-origin',
+      'content-type': type,
+    },
+  });
 }
 
-function serveApi(request, env, url) {
+async function serveApi(request, env, url) {
   const path = url.pathname;
   requireThat(request.method === 'GET' || request.method === 'POST', 405, 'Metodo non supportato.');
   if (request.method === 'POST') {
@@ -409,27 +577,55 @@ function serveApi(request, env, url) {
   }
   if (path === '/api/groups' && request.method === 'POST') return createGroup(request, env);
   const code = url.searchParams.get('gruppo');
-  if (code !== null) requireThat(groupPattern.test(code), 400, 'Inserisci un codice valido di 10 caratteri.');
-  if (path === '/api/game/options' && request.method === 'GET') return playerOptions(request, env, code);
-  if (path === '/api/game/identify' && request.method === 'POST') return identify(request, env, code);
+  const preview = url.searchParams.get('anticipa') === '1';
+  let group;
+  if (code !== null) {
+    requireThat(groupPattern.test(code), 400, 'Inserisci un codice valido di 10 caratteri.');
+    if (path === '/api/game' || path.startsWith('/api/game/') || path.startsWith('/api/photos/')) {
+      group = await requireCurrentGroup(env, code);
+    }
+  }
+  if (path === '/api/game/options' && request.method === 'GET') return playerOptions(request, env, group);
+  if (path === '/api/game/identify' && request.method === 'POST') return identify(request, env, group, preview);
   if (path === '/api/game/leave' && request.method === 'POST' && !code) return nameSession(request, { ok: true });
-  if (path === '/api/game' && request.method === 'GET') return game(request, env, undefined, code);
-  if (path === '/api/game/replay' && request.method === 'GET') return replayGame(request, env, code);
+  if (path === '/api/game' && request.method === 'GET') return game(request, env, undefined, group, preview);
+  if (path === '/api/game/replay' && request.method === 'GET') return replayGame(request, env, group);
   if (['/api/game/spin', '/api/game/enter', '/api/game/prepare'].includes(path) && request.method === 'POST') {
-    return game(request, env, path.split('/').pop(), code);
+    return game(request, env, path.split('/').pop(), group, preview);
+  }
+  if (path === '/api/organizer/privacy/photo/remove' && request.method === 'POST') return removeGroupPortrait(request, env);
+  if (path === '/api/organizer/privacy/purge' && request.method === 'POST') {
+    requireOrganizer(request, env);
+    return json({ groups: await purgeExpiredGroups(env) });
   }
   if (path === '/api/organizer' || path.startsWith('/api/organizer/')) {
     return organizer(request, env, path.split('/').slice(3));
   }
-  if (request.method === 'GET' && path.startsWith('/api/photos/')) return photo(request, env, path.slice(12));
+  if (request.method === 'GET' && path.startsWith('/api/photos/')) return photo(request, env, path.slice(12), code);
   throw new RequestError(404, 'Pagina non trovata.');
 }
 
-function serveAsset(request, path) {
+function renderPrivacy(env, page) {
+  const values = {
+    controller: env.PRIVACY_CONTROLLER,
+    email: env.PRIVACY_EMAIL,
+    basis: env.PRIVACY_BASIS,
+    transfers: env.PRIVACY_TRANSFERS,
+    retention: 'I nuovi gruppi scadono dopo ' + groupRetentionDays + ' giorni dalla creazione. Alla scadenza l’accesso si chiude. Ritratti, lista e partite scaduti vengono cancellati alla prima esecuzione utile della manutenzione del sito. Per la rimozione dei gruppi creati prima dell’introduzione della scadenza, scrivi al titolare.',
+  };
+  requireThat(Object.values(values).every(value => typeof value === 'string' && value.trim())
+    && /^[^\s@<>":]+@[^\s@<>":]+\.[^\s@<>":]+$/.test(values.email),
+  503, 'Informativa privacy non ancora configurata.');
+  const escape = value => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+  return page.replace(/{{(controller|email|basis|transfers|retention)}}/g, (_, key) => escape(values[key].trim()));
+}
+
+function serveAsset(request, path, env, siteBase) {
   requireThat(['GET', 'HEAD'].includes(request.method), 405, 'Metodo non supportato.');
-  if (path === '/demo') return new Response(null, { status: 302, headers: { ...headers, location: '/' } });
-  const page = ['/', '/crea', '/partecipa', '/gioca', '/organizzatore'].includes(path);
-  const file = page ? 'index.html' : path.slice(1);
+  if (path === '/demo') return new Response(null, { status: 302, headers: { ...headers, location: siteBase || '/' } });
+  const privacy = path === '/privacy' || path === '/privacy.html';
+  const page = privacy || ['/', '/crea', '/partecipa', '/gioca', '/organizzatore'].includes(path);
+  const file = privacy ? 'privacy.html' : page ? 'index.html' : path.slice(1);
   const asset = Object.hasOwn(ASSETS, file) && ASSETS[file];
   requireThat(asset, 404, 'Pagina non trovata.');
   const type = file.split('.').pop();
@@ -442,17 +638,40 @@ function serveAsset(request, path) {
       return new Response(null, { status: 304, headers: responseHeaders });
     }
   }
+  if (page) {
+    const document = (privacy ? renderPrivacy(env, asset) : asset)
+      .replaceAll('{{site_base}}', siteBase)
+      .replaceAll('{{sign_in_return}}', encodeURIComponent(siteBase + '/organizzatore'));
+    return new Response(request.method === 'HEAD' ? null : document, { headers: responseHeaders });
+  }
   if (type === 'mp3') return serveMusic(request, asset, responseHeaders);
   if (request.method === 'HEAD') return new Response(null, { headers: responseHeaders });
   return new Response(['webp', 'woff2'].includes(type) ? decodeBinary(asset) : asset, { headers: responseHeaders });
 }
 
 export default {
-  async fetch(request, env) {
+  async scheduled(_event, env) {
+    await purgeExpiredGroups(env);
+  },
+  async fetch(request, env, context) {
     const url = new URL(request.url);
+    const siteBase = url.pathname === secretSantaPath || url.pathname.startsWith(secretSantaPath + '/')
+      ? secretSantaPath
+      : '';
+    url.pathname = url.pathname.slice(siteBase.length) || '/';
+    if (context?.waitUntil && request.method === 'GET' && url.pathname === '/') {
+      const now = Date.now();
+      if (now >= nextRetentionSweep) {
+        nextRetentionSweep = now + retentionSweepInterval;
+        context.waitUntil(purgeExpiredGroups(env, now).catch(error => {
+          nextRetentionSweep = 0;
+          console.error(error);
+        }));
+      }
+    }
     try {
       if (url.pathname.startsWith('/api/')) return await serveApi(request, env, url);
-      return serveAsset(request, url.pathname);
+      return serveAsset(request, url.pathname, env, siteBase);
     } catch (error) {
       if (error instanceof RequestError) return json({ error: error.message }, error.status);
       if (error instanceof SyntaxError) return json({ error: 'Dati della richiesta non validi.' }, 400);
