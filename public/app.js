@@ -6,7 +6,7 @@ import {
 import {
   setAudioMuted, unlockAudio, startSound, endSpinSound, stopSound, tickSound, bonusChime, bonusOpeningSound,
   missSound, payoutSound, giftVictorySound, bonusSuspenseSound, playSantaLaugh, slotEntrySound, playMusic, interruptEffects,
-} from './audio.js?v=percorso-sito';
+} from './audio.js?v=pausa-background';
 
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const delay = ms => new Promise(resolve => setTimeout(resolve, motion.matches ? 0 : ms));
@@ -91,11 +91,9 @@ if (arrowRotation) {
 const reels = Array.from({ length: REELS }, () => {
   const reel = element('div', 'reel');
   const track = element('div', 'reel-track');
-  const stopLight = element('div', 'reel-stop-light');
-  stopLight.setAttribute('aria-hidden', 'true');
-  reel.append(track, stopLight);
+  reel.append(track);
   $('reels').append(reel);
-  return { reel, track, stopLight };
+  return { reel, track };
 });
 const initial = ['birra', 'tortellino', BONUS_SYMBOL];
 const photoLoads = new Map();
@@ -858,17 +856,7 @@ async function spin() {
     function landColumn(index) {
       remaining.delete(index);
       rollers[index]?.stop();
-      const column = reels[index];
-      setReel(column, board[index], phase);
-      if (phase === 'bonus' && !motion.matches) {
-        const { stopLight } = column;
-        stopLight.getAnimations?.().forEach(animation => animation.cancel());
-        stopLight.animate?.([
-          { opacity: 0, transform: 'translateY(-55%)' },
-          { opacity: .9, offset: .27 },
-          { opacity: 0, transform: 'translateY(55%)' },
-        ], { duration: 420, delay: quick ? index * 30 : 0, easing: 'ease-out' });
-      }
+      setReel(reels[index], board[index], phase);
       playSpinSound(stopSound, index);
     }
 

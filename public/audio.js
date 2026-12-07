@@ -5,6 +5,7 @@ let rolling;
 const activeEffects = new Map();
 const santaGreeting = { path: new URL('./babbo-natale-oh-oh-oh.mp3?v=merry', import.meta.url) };
 let music;
+let resumeMusic = false;
 let duckTimer;
 let musicDuck = 1;
 let santaSource;
@@ -29,7 +30,10 @@ function initialize() {
 export function setAudioMuted(value) {
   muted = value;
   if (effectsBus) effectsBus.gain.value = muted ? 0 : volume.effects;
-  if (muted) music?.pause();
+  if (muted) {
+    resumeMusic = false;
+    music?.pause();
+  }
 }
 
 export function unlockAudio() {
@@ -61,7 +65,7 @@ function preloadEffect(effect) {
 }
 
 export async function playMusic() {
-  if (muted) return false;
+  if (muted || document.hidden) return false;
   try {
     if (!music) {
       music = new Audio();
@@ -73,11 +77,34 @@ export async function playMusic() {
       return true;
     }
     await music.play();
+    if (document.hidden) {
+      pauseBackgroundMusic();
+      return false;
+    }
     return true;
   } catch {
     return false;
   }
 }
+
+function pauseBackgroundMusic() {
+  if (!music || music.paused) return;
+  resumeMusic = !muted;
+  music.pause();
+}
+
+function resumeForegroundMusic() {
+  if (document.hidden || !resumeMusic) return;
+  resumeMusic = false;
+  void playMusic();
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pauseBackgroundMusic();
+  else resumeForegroundMusic();
+});
+window.addEventListener('pagehide', pauseBackgroundMusic);
+window.addEventListener('pageshow', resumeForegroundMusic);
 
 function duck(seconds, factor = .60) {
   if (muted || !music || music.paused) return;
