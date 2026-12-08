@@ -1,3 +1,23 @@
 dist/
 .local/
 .DS_Store
+
+# Configurazioni e credenziali locali
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+.wrangler/
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Dati di sviluppo e diagnostica
+*.sqlite
+*.sqlite3
+*.db
+*-wal
+*-shm
+*.log
+node_modules/
