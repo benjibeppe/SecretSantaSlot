@@ -42,6 +42,13 @@ export function localEnvironment(directory) {
     });
   }
 
+  const symbols = database.prepare("SELECT 1 FROM pragma_table_info('secret_santa_groups') WHERE name='slot_symbols'").get();
+  if (!symbols) {
+    inTransaction(database, () => {
+      database.exec(readFileSync(new URL('../drizzle/0004_slot_symbols.sql', import.meta.url), 'utf8'));
+    });
+  }
+
   const memory = new Map();
   const DB = {
     prepare(query) {

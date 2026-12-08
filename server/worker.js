@@ -1,4 +1,5 @@
-import { assignment, BONUS_FILLER, MIN_GROUP_SIZE, normalizeName, randomInt, randomPlan, resultFor } from '../public/game.js';
+import { assignment, BONUS_FILLER, classicSymbolIds, MIN_GROUP_SIZE, normalizeName, randomInt, randomPlan, resultFor } from '../public/game.js';
+import { validSymbolIds } from '../public/symbol-catalog.js';
 
 const headers = {
   'cache-control': 'no-store',
@@ -126,6 +127,7 @@ function visibleSpin(serialized, player) {
 async function state(env, player, event, preview = false) {
   const info = { name: player.name, phase: event.opened ? player.phase : 'waiting' };
   if (!event.opened) return info;
+  const symbolIds = groupSymbolIds(event);
   const roster = sql(env, 'SELECT id, name, photo_key FROM participants WHERE group_code IS ? AND id<>? ORDER BY name, id',
     player.group_code, player.id).all();
   const [{ results }, { shots }, nextSpin] = await Promise.all([
@@ -133,10 +135,11 @@ async function state(env, player, event, preview = false) {
     sql(env, `SELECT COALESCE(SUM(json_array_length(result,'$.payouts')), 0) AS shots
       FROM spin_results WHERE participant_id=? AND phase='base' AND number<=?`,
       player.id, player.base_count).first(),
-    preview ? previewNextSpin(env, player, roster) : undefined,
+    preview ? previewNextSpin(env, player, roster, symbolIds) : undefined,
   ]);
   return {
     ...info,
+    symbolIds,
     baseCount: player.base_count,
     bonusCount: player.bonus_count,
     shots,
@@ -175,6 +178,8 @@ async function createGroup(request, env) {
   requireThat(Array.isArray(data?.names) && data.names.length >= MIN_GROUP_SIZE, 400, 'Aggiungi almeno tre partecipanti.');
   const { budget = '', date = '' } = data;
   validateExchangeDetails(budget, date);
+  const { symbolIds = classicSymbolIds } = data;
+  requireThat(validSymbolIds(symbolIds), 400, 'Scegli 10 simboli diversi dal catalogo.');
   requireThat(data.names.every(name => typeof name === 'string' && name.trim() && name.length <= 60),
     400, 'Ogni nome deve avere da 1 a 60 caratteri.');
   const names = data.names.map(name => name.trim().replace(/\s+/gu, ' '));
@@ -231,8 +236,8 @@ async function createGroup(request, env) {
       if (failure) throw failure.reason;
     }
     await env.DB.batch([
-      sql(env, `INSERT INTO secret_santa_groups (code, expires_at, portrait_confirmed_at, budget, exchange_date)
-        VALUES (?, ?, ?, ?, ?)`, code, expiresAt, uploads.length ? now : null, budget.trim(), date),
+      sql(env, `INSERT INTO secret_santa_groups (code, expires_at, portrait_confirmed_at, budget, exchange_date, slot_symbols)
+        VALUES (?, ?, ?, ?, ?, ?)`, code, expiresAt, uploads.length ? now : null, budget.trim(), date, JSON.stringify(symbolIds)),
       sql(env, `INSERT INTO participants
         (id,name,nickname_key,invite_key,recipient_id,trigger_at,win_at,group_code,photo_key)
         SELECT value->>'$.id',value->>'$.name',value->>'$.key',value->>'$.invite',
@@ -286,8 +291,12 @@ async function purgeExpiredGroups(env, now = Date.now()) {
   return results.length;
 }
 
+function groupSymbolIds(group) {
+  return group?.slot_symbols ? JSON.parse(group.slot_symbols) : classicSymbolIds;
+}
+
 async function requireCurrentGroup(env, code) {
-  const group = await sql(env, 'SELECT code, expires_at, budget, exchange_date, 1 AS opened FROM secret_santa_groups WHERE code=?', code).first();
+  const group = await sql(env, 'SELECT code, expires_at, budget, exchange_date, slot_symbols, 1 AS opened FROM secret_santa_groups WHERE code=?', code).first();
   requireThat(group, 404, 'Codice non trovato. Controlla il codice e riprova.');
   requireThat(group.expires_at === null || group.expires_at > Date.now(), 410, 'Il gruppo è scaduto.');
   return group;
@@ -330,7 +339,7 @@ async function playerOptions(request, env, group) {
   return json({ testing: false, names: [] });
 }
 
-async function prepareSpinResult(env, player, phase, number, counter, roster) {
+async function prepareSpinResult(env, player, phase, number, counter, symbolIds, roster) {
   const stored = () => sql(env, 'SELECT result FROM spin_results WHERE participant_id=? AND phase=? AND number=?',
     player.id, phase, number).first();
   if (!roster) {
@@ -341,7 +350,7 @@ async function prepareSpinResult(env, player, phase, number, counter, roster) {
     ? (await (roster || sql(env, 'SELECT id FROM participants WHERE group_code IS ? AND id<>?', player.group_code, player.id).all())).results
     : [];
   const plan = { triggerAt: player.trigger_at, winAt: player.win_at };
-  const result = resultFor(phase, number, plan, faces, player.recipient_id);
+  const result = resultFor(phase, number, plan, faces, player.recipient_id, symbolIds);
   const prepared = await sql(env, `INSERT OR IGNORE INTO spin_results (participant_id, phase, number, result)
     SELECT id, ?, ?, ? FROM participants WHERE id=? AND phase=? AND ${counter}=?
     RETURNING result`, phase, number, JSON.stringify(result), player.id, phase, number - 1).first();
@@ -350,13 +359,13 @@ async function prepareSpinResult(env, player, phase, number, counter, roster) {
   return original.result;
 }
 
-async function previewNextSpin(env, player, roster) {
+async function previewNextSpin(env, player, roster, symbolIds) {
   const { phase } = player;
   if (phase !== 'base' && phase !== 'bonus') return;
   const counter = phase === 'base' ? 'base_count' : 'bonus_count';
   const number = player[counter] + 1;
   try {
-    const result = await prepareSpinResult(env, player, phase, number, counter, roster);
+    const result = await prepareSpinResult(env, player, phase, number, counter, symbolIds, roster);
     return { phase, number, result: visibleSpin(result, player) };
   } catch (error) {
     // The usual spin endpoint can recover if a second tab advanced the game.
@@ -383,10 +392,10 @@ async function game(request, env, action, group, preview) {
   const nextSpin = player.phase === phase && number === player[counter] + 1;
   if (action === 'prepare') {
     requireThat(nextSpin, 409, 'La partita è avanzata. Aggiorno i rulli.');
-    return json({ result: visibleSpin(await prepareSpinResult(env, player, phase, number, counter), player) });
+    return json({ result: visibleSpin(await prepareSpinResult(env, player, phase, number, counter, groupSymbolIds(group)), player) });
   }
   if (nextSpin) {
-    const result = await prepareSpinResult(env, player, phase, number, counter);
+    const result = await prepareSpinResult(env, player, phase, number, counter, groupSymbolIds(group));
     const next = phase === 'base' && number === player.trigger_at ? 'trigger'
       : phase === 'bonus' && number === player.win_at ? 'done' : phase;
     const updated = await sql(env, `UPDATE participants SET phase=?, ${counter}=?, last_result=?

@@ -7,8 +7,8 @@
   <meta name="description" content="Fai girare la slot e scopri a chi portare un regalo.">
   <title>Secret Santa Slot</title>
   <link rel="icon" href="{{site_base}}/favicon.svg?v=cappello-grande" type="image/svg+xml">
-  <link rel="stylesheet" href="{{site_base}}/style.css?v=tris-in-sequenza">
-  <script type="module" src="{{site_base}}/app.js?v=tris-in-sequenza"></script>
+  <link rel="stylesheet" href="{{site_base}}/style.css?v=cestino-touch">
+  <script type="module" src="{{site_base}}/app.js?v=cestino-touch"></script>
 </head>
 <body>
   <div class="bonus-atmosphere" aria-hidden="true"></div>
@@ -47,6 +47,44 @@
             <div id="group-names" class="group-names"></div>
             <p id="group-roster-error" class="group-error" role="status" hidden></p>
             <p id="group-duplicate-count" class="group-error" role="status" hidden></p>
+          </section>
+          <section class="group-exclusion-section symbol-picker" aria-labelledby="group-symbol-title">
+            <button id="group-symbol-toggle" class="startup-go group-section-toggle" type="button" aria-expanded="false" aria-controls="group-symbol-panel">
+              <span id="group-symbol-title">Simboli della slot</span>
+              <span id="group-symbol-summary">0/10</span>
+            </button>
+            <div id="group-symbol-panel" hidden>
+              <span id="group-symbol-pack-title" class="symbol-picker-label">Pacchetto</span>
+              <div class="symbol-picker-pack-actions">
+                <div class="player-picker-wrap">
+                  <button id="group-symbol-pack" class="player-picker" type="button" aria-haspopup="listbox"
+                    aria-expanded="false" aria-labelledby="group-symbol-pack-title group-symbol-pack-label" aria-controls="group-symbol-packs">
+                    <span id="group-symbol-pack-label">Classico</span>
+                  </button>
+                  <div id="group-symbol-pack-menu" class="player-choices-panel" hidden>
+                    <div id="group-symbol-packs" class="player-choices" role="listbox" aria-labelledby="group-symbol-pack-title"></div>
+                  </div>
+                </div>
+                <button id="group-symbol-use-pack" class="startup-go" type="button">Usa pacchetto</button>
+              </div>
+              <div class="symbol-picker-tray">
+                <div class="symbol-picker-heading">
+                  <h3>La tua selezione</h3>
+                  <output id="group-symbol-count" aria-live="polite">0/10</output>
+                </div>
+                <div id="group-symbol-preview" role="group" aria-label="Simboli scelti"></div>
+                <p id="group-symbol-hint" aria-live="polite"></p>
+                <p id="group-symbol-error" class="group-error" role="status" hidden></p>
+              </div>
+              <label class="symbol-picker-search" for="group-symbol-search">
+                <span class="symbol-picker-label">Cerca per tema o nome</span>
+                <input id="group-symbol-search" type="search" placeholder="Es. Gojo, One Piece, 67"
+                  autocomplete="off" enterkeyhint="search" aria-controls="group-symbol-results">
+              </label>
+              <p id="group-symbol-matches" role="status" hidden></p>
+              <div id="group-symbol-results" role="group" aria-label="Simboli del catalogo"></div>
+              <button id="group-symbol-more" type="button" class="symbol-picker-more" hidden>Mostra altri simboli</button>
+            </div>
           </section>
           <section class="group-exclusion-section" aria-labelledby="group-exclusions-toggle">
             <button id="group-exclusions-toggle" class="startup-go group-section-toggle" type="button" aria-expanded="false" aria-controls="group-exclusions">Esclusioni</button>

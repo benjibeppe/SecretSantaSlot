@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { exclusionConflict, CREDITS, creditBalance, paidLines, replaySpin, resultFor, BONUS_FILLER, BONUS_SYMBOL, LIMIT, reelGrid, symbols } from '../public/game.js';
+import { exclusionConflict, CREDITS, creditBalance, paidLines, replaySpin, resultFor, BONUS_FILLER, BONUS_SYMBOL, LIMIT, reelGrid, symbols, classicSymbolIds } from '../public/game.js';
+import { symbolPacks, symbolCatalog } from '../public/symbol-catalog.js';
 import { localEnvironment } from '../server/local-env.mjs';
 
 const { default: worker } = await import('../server/worker.js');
@@ -233,6 +234,11 @@ test('gruppi con codice, nickname unici e prenotazione esclusiva tra browser', a
   const createWithDetails = details => call('groups', { data: { names, ...details } });
   assert.equal((await createWithDetails({ date: '2026-02-29' })).status, 400);
   assert.equal((await createWithDetails({ budget: 'x'.repeat(41) })).status, 400);
+  const sports = symbolPacks.find(pack => pack.id === 'calcio').ids;
+  for (const invalid of [sports.slice(1), [...sports, 'birra'], Array(10).fill(sports[0]),
+    [...sports.slice(1), BONUS_SYMBOL], [...sports.slice(1), 'sconosciuto'], null]) {
+    assert.equal((await createWithDetails({ symbolIds: invalid })).status, 400);
+  }
 
   const createWithExclusions = (names, exclusions) => call('groups', { data: { names, exclusions } });
   assert.equal((await createWithExclusions(names, null)).status, 400);
@@ -262,6 +268,8 @@ test('gruppi con codice, nickname unici e prenotazione esclusiva tra browser', a
   assert.notEqual(other.code, code);
   assert.deepEqual({ ...database.prepare('SELECT budget, exchange_date FROM secret_santa_groups WHERE code=?').get(other.code) },
     { budget: '', exchange_date: '' });
+  // A row that predates the catalog carries no saved selection.
+  database.prepare('UPDATE secret_santa_groups SET slot_symbols=NULL WHERE code=?').run(other.code);
   assert.deepEqual((await (await call('game/options', { code: other.code })).json()).names, otherNames);
   assert.equal((await call('game/options', { code: 'AAAAAAAAAA' })).status, 404);
   assert.equal((await call('game/options', { code: 'errore' })).status, 400);
@@ -392,9 +400,10 @@ test('le foto ritagliate accompagnano il tris e sono private al gruppo', async t
   };
   const names = ['Giulia', 'Luca', 'Marta'];
   const jpeg = Uint8Array.of(255, 216, 255, 224, 255, 217);
+  const groupedSymbols = [...symbolPacks.find(pack => pack.id === 'natale').ids.slice(0, 9), 'rum'];
   const form = photoPermission => {
     const data = new FormData();
-    data.set('group', JSON.stringify({ names, exclusions: [['Giulia', 'Marta']], photoPermission, budget: '15–20 €' }));
+    data.set('group', JSON.stringify({ names, exclusions: [['Giulia', 'Marta']], photoPermission, budget: '15–20 €', symbolIds: groupedSymbols }));
     data.set('photo-1', new Blob([jpeg], { type: 'image/jpeg' }), 'ritratto.jpg');
     return data;
   };
@@ -420,6 +429,8 @@ test('le foto ritagliate accompagnano il tris e sono private al gruppo', async t
     return { cookie, game: await identify.json() };
   };
   const { cookie, game } = await join(code, 'Giulia');
+  assert.deepEqual(game.symbolIds, groupedSymbols);
+  assert.deepEqual(JSON.parse(database.prepare('SELECT slot_symbols FROM secret_santa_groups WHERE code=?').get(code).slot_symbols), groupedSymbols);
   const luca = game.faces.find(face => face.name === 'Luca');
   assert(game.faces.every(face => face.photo === undefined));
   const photoPath = 'photos/' + luca.id;
@@ -429,8 +440,13 @@ test('le foto ritagliate accompagnano il tris e sono private al gruppo', async t
   assert.equal((await call(photoPath, { code, cookie })).status, 404);
   database.prepare('UPDATE participants SET trigger_at=1, win_at=1 WHERE group_code=?').run(code);
   const spin = phase => call('game/spin', { code, cookie, data: { phase, number: 1 } });
-  const triggered = (await (await spin('base')).json()).state;
+  const prepared = await call('game/prepare', { code, cookie, data: { phase: 'base', number: 1 } });
+  assert.equal(prepared.status, 200);
+  const preparedResult = (await prepared.json()).result;
+  const { state: triggered, result: committed } = await (await spin('base')).json();
   assert.equal(triggered.phase, 'trigger');
+  assert.deepEqual(committed, preparedResult);
+  assert(committed.board.flat().every(id => id === BONUS_SYMBOL || groupedSymbols.includes(id)));
   const portraitUrl = triggered.faces.find(face => face.id === luca.id).photo;
   assert.equal(portraitUrl, '/api/' + photoPath + '?gruppo=' + code);
   assert.equal(triggered.faces.find(face => face.name === 'Giulia'), undefined);
@@ -451,6 +467,7 @@ test('le foto ritagliate accompagnano il tris e sono private al gruppo', async t
   const unclaimed = (await call('game/options', { code })).headers.get('set-cookie').split(';')[0];
   assert.equal((await call(photoPath, { code, cookie: unclaimed })).status, 401);
   const outside = await join(other.code, 'Giulia');
+  assert.deepEqual(outside.game.symbolIds, classicSymbolIds);
   assert.equal((await call(photoPath, { code, cookie: outside.cookie })).status, 401);
   database.prepare('UPDATE participants SET trigger_at=1 WHERE group_code=?').run(other.code);
   const otherSpin = await call('game/spin', { code: other.code, cookie: outside.cookie, data: { phase: 'base', number: 1 } });
@@ -461,6 +478,9 @@ test('le foto ritagliate accompagnano il tris e sono private al gruppo', async t
   const won = await (await spin('bonus')).json();
   assert.deepEqual(won.result.cells, [luca.id, luca.id, luca.id]);
   assert.deepEqual(won.state.receipt, { id: luca.id, budget: '15–20 €', date: '' });
+  const replay = await (await call('game/replay', { code, cookie })).json();
+  assert.deepEqual(replay.final.symbolIds, groupedSymbols);
+  assert.deepEqual(replay.base, [committed]);
   assert.equal(won.state.faces.find(face => face.id === luca.id).photo, portraitUrl);
   assert.equal((await call('game/photo/remove', { code, cookie, data: {} })).status, 404);
   const managementPath = 'organizer/privacy/photo/remove';
@@ -561,4 +581,23 @@ test('i nuovi gruppi scadono dopo 180 giorni, senza scadenza retroattiva', async
   assert.equal(database.prepare('SELECT count(*) AS total FROM spin_results WHERE participant_id=?').get(player.id).total, 0);
   assert.equal(database.prepare('SELECT code FROM secret_santa_groups WHERE code=?').get(code), undefined);
   assert.equal(database.prepare('SELECT expires_at FROM secret_santa_groups WHERE code=?').get('HHHHHHHHHH').expires_at, null);
+});
+
+test('ogni pacchetto contiene dieci simboli ordinari e produce rulli coerenti', () => {
+  assert.equal(symbolPacks.length, 49);
+  assert.equal(symbolCatalog.size, 490);
+  const plan = { triggerAt: LIMIT.base, winAt: LIMIT.bonus };
+  const faces = [{ id: 'franco' }, { id: 'marta' }];
+  for (const { ids } of symbolPacks) {
+    assert.equal(new Set(ids).size, 10);
+    assert(ids.every(id => symbolCatalog.has(id) && id !== BONUS_SYMBOL));
+    for (let number = 1; number <= LIMIT.base; number++) {
+      const result = resultFor('base', number, plan, faces, 'franco', ids);
+      assert(result.board.flat().every(id => ids.includes(id) || id === BONUS_SYMBOL));
+      assert.equal(result.cells.every(id => id === BONUS_SYMBOL), number === LIMIT.base);
+      assert.deepEqual(result.payouts, paidLines(result.board));
+    }
+    const result = resultFor('bonus', LIMIT.bonus, plan, faces, 'franco', ids);
+    assert.deepEqual(result.cells, ['franco', 'franco', 'franco']);
+  }
 });

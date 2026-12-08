@@ -1,8 +1,9 @@
 import { $, compareNames, element, routePath, showFieldError, sitePath } from './dom.js?v=percorso-sito';
-import { setupGroupCreation } from './group-creation.js?v=mirino-fotocamera';
+import { paintSymbol, symbolCatalog } from './symbol-catalog.js?v=nasha-30';
+import { setupGroupCreation } from './group-creation.js?v=cestino-touch';
 import {
-  CREDITS, creditBalance, BONUS_FILLER, BONUS_SYMBOL, REELS, PAYOUT_LINES, bonusPool, symbols, randomInt, randomPlan, replaySpin, resultFor, reelGrid,
-} from './game.js?v=gruppi-da-tre';
+  CREDITS, creditBalance, BONUS_FILLER, BONUS_SYMBOL, REELS, PAYOUT_LINES, bonusPool, classicSymbolIds, randomInt, randomPlan, replaySpin, resultFor, reelGrid,
+} from './game.js?v=catalogo-mobile';
 import {
   setAudioMuted, unlockAudio, startSound, endSpinSound, stopSound, tickSound, bonusChime, bonusOpeningSound,
   missSound, payoutSound, giftVictorySound, bonusSuspenseSound, playSantaLaugh, slotEntrySound, playMusic, interruptEffects,
@@ -22,15 +23,6 @@ function playerHeaders() {
   const key = routePath(location.pathname) === '/gioca' ? location.hash.slice(1) : '';
   return key ? { Authorization: 'Bearer ' + key } : {};
 }
-// Tight artwork bounds in the 1200 × 800 sprite, including the optional details.
-const artwork = [
-  [85, 11, 240, 261], [313, 2, 590, 268], [677, 15, 822, 260],
-  [940, 45, 1161, 249], [30, 275, 287, 527], [396, 275, 506, 521],
-  [660, 285, 830, 520], [953, 275, 1146, 529], [58, 541, 252, 786],
-  [370, 540, 531, 795],
-];
-const symbolMap = new Map(symbols.map(([id, name], index) => [id, { name, bounds: artwork[index] }]));
-
 async function api(path, { data, post = Boolean(data), player = true, signal, group = groupCode } = {}) {
   const headers = player ? playerHeaders() : {};
   const isForm = data instanceof FormData;
@@ -341,10 +333,10 @@ function findFace(id) {
 
 function symbol(cell, phase, extra = '') {
   if (phase === 'base' && Object.hasOwn(legacySymbols, cell)) cell = legacySymbols[cell];
-  const face = phase === 'bonus' ? findFace(cell) : symbolMap.get(cell);
+  const face = phase === 'bonus' ? findFace(cell) : symbolCatalog.get(cell);
   const node = element('div', ['symbol', cell === BONUS_SYMBOL ? 'bonus-symbol' : '', extra].filter(Boolean).join(' '));
   node.setAttribute('role', 'img');
-  node.setAttribute('aria-label', face?.name || (cell === 'pillola' ? 'Pillola' : 'Fiocco di neve'));
+  node.setAttribute('aria-label', face?.name || (cell === BONUS_SYMBOL ? 'Babbo Natale Bonus' : cell === 'pillola' ? 'Pillola' : 'Fiocco di neve'));
   if (face?.initials || face?.photo) {
     const avatar = element('span', 'trial-avatar', face.initials || Array.from(face.name)[0]);
     avatar.style.setProperty('--avatar-hue', String(face.hue ?? 340));
@@ -366,15 +358,8 @@ function symbol(cell, phase, extra = '') {
     badge.setAttribute('aria-hidden', 'true');
     node.append(element('span', 'illustration santa'), badge);
   } else {
-    const bounds = symbolMap.get(cell)?.bounds;
-    if (bounds) {
-      const [left, top, right, bottom] = bounds;
-      const width = right - left;
-      const height = bottom - top;
-      const illustration = element('span', 'illustration');
-      illustration.style.setProperty('--sprite-ratio', String(width / height));
-      illustration.style.backgroundSize = (120000 / width) + '% ' + (80000 / height) + '%';
-      illustration.style.backgroundPosition = (left * 100 / (1200 - width)) + '% ' + (top * 100 / (800 - height)) + '%';
+    const illustration = phase === 'base' && paintSymbol(cell);
+    if (illustration) {
       node.append(illustration);
     } else {
       node.append(element('span', cell === 'pillola' ? 'legacy-pill' : 'snowflake', cell === 'pillola' ? '' : '✦'));
@@ -563,10 +548,12 @@ function render() {
   $('shots').textContent = game.shots || 0;
   updateBalance(game);
   const reelPhase = bonus ? 'bonus' : 'base';
-  const pool = bonus ? bonusPool(faces) : [...symbolMap.keys()];
+  const ids = game.symbolIds || classicSymbolIds;
+  const pool = bonus ? bonusPool(faces) : [...ids, BONUS_SYMBOL];
   const display = last?.phase === reelPhase ? last : {
     phase: reelPhase,
-    cells: bonus ? [0, 1, 2].map(i => pool[i % pool.length]) : initial,
+    cells: bonus ? [0, 1, 2].map(i => pool[i % pool.length]) : ids.every((id, index) => id === classicSymbolIds[index])
+      ? initial : [...ids.slice(0, 2), BONUS_SYMBOL],
   };
   const board = displayBoard(display, pool, bonus ? game.bonusCount : game.baseCount);
   if (phase === 'done') reelBoard.setAttribute('aria-hidden', 'true');
@@ -777,7 +764,7 @@ function rollReel({ reel, track }, pool, phase, index) {
 async function spin() {
   const { phase } = game;
   const number = spinNumber(game);
-  const pool = phase === 'bonus' ? bonusPool(game.faces) : [...symbolMap.keys()];
+  const pool = phase === 'bonus' ? bonusPool(game.faces) : [...(game.symbolIds || classicSymbolIds), BONUS_SYMBOL];
   playSpinSound(interruptEffects);
   clearShotAward();
   moveSnowman();

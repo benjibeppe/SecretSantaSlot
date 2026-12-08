@@ -1,9 +1,11 @@
 import { $, compareNames, element, showFieldError } from './dom.js?v=ordine-nomi';
 import { setupPortraitEditor } from './portrait-editor.js?v=mirino-fotocamera';
-import { exclusionConflict, MIN_GROUP_SIZE, normalizeName } from './game.js?v=gruppi-da-tre';
+import { exclusionConflict, MIN_GROUP_SIZE, normalizeName } from './game.js?v=catalogo-mobile';
+import { setupSymbolPicker } from './symbol-picker.js?v=cestino-touch';
 import { setupGroupCalendar } from './group-calendar.js?v=data-breve';
 
 export function setupGroupCreation({ api, inviteUrl }) {
+  const symbolPicker = setupSymbolPicker();
   const names = $('group-names');
   const startup = $('startup');
   const viewport = window.visualViewport;
@@ -346,6 +348,7 @@ export function setupGroupCreation({ api, inviteUrl }) {
     names.append(row);
   }
   function reset() {
+    symbolPicker.reset();
     exclusions.length = 0;
     budget.value = '';
     calendar.clear();
@@ -455,6 +458,8 @@ export function setupGroupCreation({ api, inviteUrl }) {
       showFieldError('group-create-error', 'Rivedi le esclusioni in conflitto prima di creare la lista.');
       return;
     }
+    const symbolIds = symbolPicker.selection();
+    if (!symbolIds) return;
     submit.disabled = true;
     submitLabel.textContent = 'CREAZIONE IN CORSO';
     createForm.setAttribute('aria-busy', 'true');
@@ -462,6 +467,7 @@ export function setupGroupCreation({ api, inviteUrl }) {
     try {
       const group = {
         names: participantNames,
+        symbolIds,
         exclusions: blocked,
         budget: budget.value.trim(),
         date: exchangeDate.value,

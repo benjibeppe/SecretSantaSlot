@@ -29,6 +29,13 @@
       "when": 1796654730000,
       "tag": "0003_group_details",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796688000000,
+      "tag": "0004_slot_symbols",
+      "breakpoints": true
     }
   ]
 }

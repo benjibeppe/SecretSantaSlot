@@ -11,10 +11,12 @@ export const BONUS_FILLER = 'fiocco';
 export const REELS = 3;
 export const PAYOUT_LINES = [[0, 0, 0], [1, 1, 1], [2, 2, 2], [0, 1, 2], [2, 1, 0]];
 export const symbols = [
-  ['birra', 'Birra'], ['rum', 'Rum'], ['vino', 'Vino'], ['tortellino', 'Tortellino'],
-  ['foglia', 'Cannabis'], ['svapo', 'Svapo'], ['iqos', 'IQOS'], ['bologna', 'Stemma del Bologna'],
+  ['birra', 'Birra'], ['rum', 'Pirata del rum'], ['vino', 'Vino rosso'], ['tortellino', 'Tortellino'],
+  ['foglia', 'Foglia di cannabis'], ['svapo', 'Svapo'], ['iqos', 'IQOS'], ['bologna', 'Stemma Bologna FC'],
   ['canna', 'Canna'], ['cola', 'Coca-Cola'], [BONUS_SYMBOL, 'Babbo Natale Bonus'],
 ];
+
+export const classicSymbolIds = symbols.filter(([id]) => id !== BONUS_SYMBOL).map(([id]) => id);
 
 export function bonusPool(faces) {
   const ids = faces.map(face => face.id);
@@ -172,12 +174,11 @@ export function replaySpin(game, replay) {
   };
 }
 
-export function resultFor(phase, number, plan, faces, recipientId) {
+export function resultFor(phase, number, plan, faces, recipientId, symbolIds = classicSymbolIds) {
   const base = phase === 'base';
   const trigger = base && number === plan.triggerAt;
   const won = !base && number === plan.winAt;
-  const pool = base ? symbols.filter(([id]) => id !== BONUS_SYMBOL).map(([id]) => id)
-    : bonusPool(faces);
+  const pool = base ? symbolIds : bonusPool(faces);
   const pick = () => base && randomInt(5) === 0 ? BONUS_SYMBOL : pool[randomInt(pool.length)];
   const cells = trigger || won ? Array(REELS).fill(trigger ? BONUS_SYMBOL : recipientId) : Array.from({ length: REELS }, pick);
   if (!base && !won && randomInt(4) === 0) cells[1] = cells[0];
