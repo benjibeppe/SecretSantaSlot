@@ -1,4 +1,4 @@
-import { assignment, BONUS_FILLER, classicSymbolIds, MIN_GROUP_SIZE, normalizeName, randomInt, randomPlan, resultFor } from '../public/game.js';
+import { assignment, BONUS_FILLER, MAX_GROUP_SIZE, MAX_EXCLUSIONS, classicSymbolIds, MIN_GROUP_SIZE, normalizeName, randomInt, randomPlan, resultFor } from '../public/game.js';
 import { validSymbolIds } from '../public/symbol-catalog.js';
 
 const headers = {
@@ -163,7 +163,63 @@ function validateExchangeDetails(budget, date) {
     new Date(date + 'T12:00:00Z').toJSON()?.slice(0, 10) === date)), 400, 'Inserisci una data di scambio valida.');
 }
 
+async function secretHash(secret) {
+  requireThat(typeof secret === 'string' && tokenPattern.test(secret), 400, 'Link privato non valido.');
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function registerCreationAttempt(env, request) {
+  const hour = Math.floor(Date.now() / 3600000);
+  const address = request.headers.get('cf-connecting-ip');
+  if (address) {
+    // Random hourly salt prevents linking network counters across windows.
+    const { salt } = await sql(env, `INSERT INTO quota_salts(bucket,salt) VALUES (?,?)
+      ON CONFLICT(bucket) DO UPDATE SET bucket=excluded.bucket RETURNING salt`, hour, token()).first();
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt + address));
+    const network = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    const allowed = await sql(env, `INSERT INTO network_creation_quota(bucket,network,attempts) VALUES (?,?,1)
+      ON CONFLICT(bucket,network) DO UPDATE SET attempts=attempts+1 WHERE attempts<30 RETURNING attempts`, hour, network).first();
+    requireThat(allowed, 429, 'Hai creato molte liste da questa rete. Riprova tra un po’.');
+  }
+  const slot = await sql(env, `INSERT INTO creation_quota(bucket, attempts) VALUES (?, 1)
+    ON CONFLICT(bucket) DO UPDATE SET attempts=attempts+1 WHERE attempts<250 RETURNING attempts`, hour).first();
+  requireThat(slot, 429, 'Sono state create molte liste. Riprova tra un po’.');
+}
+
+async function personalAccess(request, env, group, action) {
+  const data = await request.json();
+  if (action === 'redeem') {
+    const hash = await secretHash(data.ticket);
+    const key = token();
+    const player = await sql(env, `UPDATE participants SET claim_key=?, personal_hash=NULL
+      WHERE group_code=? AND personal_hash=? RETURNING id`, key, group.code, hash).first();
+    requireThat(player, 409, 'Questo invito è già stato usato o sostituito. Chiedine uno nuovo.');
+    return nameSession(request, { ok: true }, key, group.code, group.expires_at);
+  }
+  const manager = await secretHash(data.manager);
+  const allowed = await sql(env, 'SELECT code FROM secret_santa_groups WHERE code=? AND manager_hash=?', group.code, manager).first();
+  requireThat(allowed, 403, 'Serve il link privato di gestione della lista.');
+  if (action === 'members') {
+    const { results } = await sql(env, 'SELECT id, name FROM participants WHERE group_code=? ORDER BY name COLLATE NOCASE', group.code).all();
+    return json({ members: results });
+  }
+  const ticket = token();
+  const updated = await sql(env, `UPDATE participants SET personal_hash=?, claim_key=NULL
+    WHERE group_code=? AND id=? RETURNING id`, await secretHash(ticket), group.code, data.id || '').first();
+  requireThat(updated, 404, 'Partecipante non trovato.');
+  return json({ ticket });
+}
+
 async function createGroup(request, env) {
+  const secret = request.headers.get('idempotency-key');
+  const managerHash = secret === null ? null : await secretHash(secret);
+  const previous = () => sql(env, 'SELECT code, expires_at FROM secret_santa_groups WHERE manager_hash=?', managerHash).first();
+  const existing = managerHash && await previous();
+  if (existing) {
+    requireThat(existing.expires_at > Date.now(), 410, 'Il gruppo è scaduto.');
+    return json({ code: existing.code });
+  }
   const multipart = request.headers.get('content-type')?.startsWith('multipart/form-data;');
   let form;
   let data;
@@ -176,6 +232,7 @@ async function createGroup(request, env) {
     throw new RequestError(400, 'La lista non è valida.');
   }
   requireThat(Array.isArray(data?.names) && data.names.length >= MIN_GROUP_SIZE, 400, 'Aggiungi almeno tre partecipanti.');
+  requireThat(data.names.length <= MAX_GROUP_SIZE, 400, 'Puoi aggiungere fino a ' + MAX_GROUP_SIZE + ' partecipanti.');
   const { budget = '', date = '' } = data;
   validateExchangeDetails(budget, date);
   const { symbolIds = classicSymbolIds } = data;
@@ -189,11 +246,12 @@ async function createGroup(request, env) {
   const ids = names.map(() => crypto.randomUUID());
   const idByName = new Map(keys.map((key, index) => [key, ids[index]]));
   const exclusions = data.exclusions === undefined ? [] : data.exclusions;
-  requireThat(Array.isArray(exclusions) && exclusions.every(pair => Array.isArray(pair) && pair.length === 2
+  requireThat(Array.isArray(exclusions) && exclusions.length <= MAX_EXCLUSIONS && exclusions.every(pair => Array.isArray(pair) && pair.length === 2
     && pair.every(name => typeof name === 'string' && name.length <= 60 && idByName.has(normalizeName(name)))
     && normalizeName(pair[0]) !== normalizeName(pair[1])),
   400, 'Ogni esclusione deve indicare due partecipanti diversi della lista.');
   const blocked = exclusions.map(pair => pair.map(name => idByName.get(normalizeName(name))));
+  await registerCreationAttempt(env, request);
   const recipients = assignment(ids, blocked);
   requireThat(recipients, 409, 'Con queste esclusioni il sorteggio non è possibile. Rimuovine almeno una e riprova.');
   const players = names.map((name, i) => ({
@@ -236,8 +294,8 @@ async function createGroup(request, env) {
       if (failure) throw failure.reason;
     }
     await env.DB.batch([
-      sql(env, `INSERT INTO secret_santa_groups (code, expires_at, portrait_confirmed_at, budget, exchange_date, slot_symbols)
-        VALUES (?, ?, ?, ?, ?, ?)`, code, expiresAt, uploads.length ? now : null, budget.trim(), date, JSON.stringify(symbolIds)),
+      sql(env, `INSERT INTO secret_santa_groups (code, expires_at, portrait_confirmed_at, budget, exchange_date, slot_symbols, manager_hash)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`, code, expiresAt, uploads.length ? now : null, budget.trim(), date, JSON.stringify(symbolIds), managerHash),
       sql(env, `INSERT INTO participants
         (id,name,nickname_key,invite_key,recipient_id,trigger_at,win_at,group_code,photo_key)
         SELECT value->>'$.id',value->>'$.name',value->>'$.key',value->>'$.invite',
@@ -246,6 +304,8 @@ async function createGroup(request, env) {
     ]);
   } catch (error) {
     await Promise.allSettled(stored.map(key => env.BUCKET.delete(key)));
+    const concurrent = managerHash && await previous();
+    if (concurrent) return json({ code: concurrent.code });
     throw error;
   }
   return json({ code }, 201);
@@ -277,6 +337,14 @@ async function readBoundedBody(request, limit) {
 }
 
 async function purgeExpiredGroups(env, now = Date.now()) {
+  const currentHour = Math.floor(now / 3600000);
+  await env.DB.batch([
+    sql(env, 'DELETE FROM creation_quota WHERE bucket<?', currentHour),
+    sql(env, 'DELETE FROM network_creation_quota WHERE bucket<?', currentHour),
+    sql(env, 'DELETE FROM quota_salts WHERE bucket<?', currentHour),
+  ]);
+  const queued = await sql(env, 'SELECT photo_key FROM photo_deletions LIMIT 100').all();
+  for (const { photo_key } of queued.results) await finishPhotoDeletion(env, photo_key);
   const { results } = await sql(env, `SELECT code FROM secret_santa_groups
     WHERE expires_at<=? ORDER BY expires_at LIMIT 10`, now).all();
   for (const { code } of results) {
@@ -312,7 +380,7 @@ async function identify(request, env, group, preview) {
     requireThat(tokenPattern.test(key || ''), 401, 'Riapri il gruppo con il suo codice.');
     const nameKey = normalizeName(name);
     const claimed = await sql(env, `UPDATE participants SET claim_key=?
-      WHERE group_code=? AND nickname_key=? AND claim_key IS NULL
+      WHERE group_code=? AND nickname_key=? AND claim_key IS NULL AND personal_hash IS NULL
       AND NOT EXISTS (SELECT 1 FROM participants WHERE group_code=? AND claim_key=?)
       RETURNING *`, key, code, nameKey, code, key).first();
     const player = claimed || await sql(env, 'SELECT * FROM participants WHERE group_code=? AND claim_key=?', code, key).first();
@@ -330,7 +398,7 @@ async function identify(request, env, group, preview) {
 async function playerOptions(request, env, group) {
   if (group) {
     const { code, expires_at: expiresAt } = group;
-    const { results } = await sql(env, 'SELECT name FROM participants WHERE group_code=? AND claim_key IS NULL ORDER BY name COLLATE NOCASE', code).all();
+    const { results } = await sql(env, 'SELECT name FROM participants WHERE group_code=? AND claim_key IS NULL AND personal_hash IS NULL ORDER BY name COLLATE NOCASE', code).all();
     const options = { testing: false, names: results.map(row => row.name) };
     return tokenPattern.test(playerKey(request, code) || '') ? json(options) : nameSession(request, options, token(), code, expiresAt);
   }
@@ -475,6 +543,15 @@ async function upload(env, file, id) {
   return key;
 }
 
+async function finishPhotoDeletion(env, key) {
+  try {
+    await env.BUCKET.delete(key);
+    await sql(env, 'DELETE FROM photo_deletions WHERE photo_key=?', key).run();
+  } catch (error) {
+    console.error('Rimozione foto da ritentare:', error.name);
+  }
+}
+
 async function changeParticipant(request, env, action, id) {
   const event = await selectEvent(env);
   requireThat(!event.opened, 409, 'La lista è bloccata. L’estrazione è già aperta.');
@@ -504,11 +581,13 @@ async function changeParticipant(request, env, action, id) {
         participantId, name, token(), newPhoto || null);
   }
 
+  const oldPhoto = existing?.photo_key && (newPhoto || action === 'remove') ? existing.photo_key : null;
   let changed;
   try {
     [changed] = await env.DB.batch([
       statement,
       sql(env, 'UPDATE event SET revision=revision+1 WHERE id=1 AND changes()=1'),
+      ...(oldPhoto ? [sql(env, 'INSERT OR IGNORE INTO photo_deletions SELECT ? WHERE changes()=1', oldPhoto)] : []),
     ]);
     requireThat(changed.meta.changes, 409,
       'La modifica non è stata salvata. Aggiorna il pannello. Sono ammessi fino a 60 partecipanti.');
@@ -516,10 +595,7 @@ async function changeParticipant(request, env, action, id) {
     if (newPhoto) await env.BUCKET.delete(newPhoto);
     throw error;
   }
-  if (existing?.photo_key && (newPhoto || action === 'remove')) {
-    try { await env.BUCKET.delete(existing.photo_key); }
-    catch (error) { console.error('Eliminazione foto precedente:', error.name); }
-  }
+  if (oldPhoto) await finishPhotoDeletion(env, oldPhoto);
 }
 
 async function organizer(request, env, parts) {
@@ -594,6 +670,10 @@ async function serveApi(request, env, url) {
       group = await requireCurrentGroup(env, code);
     }
   }
+  const access = /^\/api\/group-access\/(members|issue|redeem)$/.exec(path);
+  if (access && request.method === 'POST' && code) {
+    return personalAccess(request, env, await requireCurrentGroup(env, code), access[1]);
+  }
   if (path === '/api/game/options' && request.method === 'GET') return playerOptions(request, env, group);
   if (path === '/api/game/identify' && request.method === 'POST') return identify(request, env, group, preview);
   if (path === '/api/game/leave' && request.method === 'POST' && !code) return nameSession(request, { ok: true });
@@ -633,12 +713,16 @@ function serveAsset(request, path, env, siteBase) {
   requireThat(['GET', 'HEAD'].includes(request.method), 405, 'Metodo non supportato.');
   if (path === '/demo') return new Response(null, { status: 302, headers: { ...headers, location: siteBase || '/' } });
   const privacy = path === '/privacy' || path === '/privacy.html';
-  const page = privacy || ['/', '/crea', '/partecipa', '/gioca', '/organizzatore'].includes(path);
-  const file = privacy ? 'privacy.html' : page ? 'index.html' : path.slice(1);
+  const page = privacy || ['/', '/crea', '/gestisci', '/partecipa', '/gioca', '/organizzatore'].includes(path);
+  const mediaName = path.startsWith('/media/') && Object.hasOwn(MEDIA_FILES, path.slice(7)) && MEDIA_FILES[path.slice(7)];
+  const file = mediaName || (privacy ? 'privacy.html' : page ? 'index.html' : path.slice(1));
   const asset = Object.hasOwn(ASSETS, file) && ASSETS[file];
   requireThat(asset, 404, 'Pagina non trovata.');
   const type = file.split('.').pop();
   const responseHeaders = { ...headers, 'content-type': types[type], 'cache-control': page ? 'no-store' : 'public,max-age=0,must-revalidate' };
+  if (mediaName || (!page && new URL(request.url).searchParams.get('v') === BUILD_VERSION)) {
+    responseHeaders['cache-control'] = 'public,max-age=31536000,immutable';
+  }
   if (!page) {
     const etag = ASSET_ETAGS[file];
     responseHeaders.etag = etag;

@@ -49,6 +49,12 @@ export function localEnvironment(directory) {
     });
   }
 
+  if (!database.prepare("SELECT 1 FROM pragma_table_info('participants') WHERE name='personal_hash'").get()) {
+    inTransaction(database, () => {
+      database.exec(readFileSync(new URL('../drizzle/0005_group_access.sql', import.meta.url), 'utf8'));
+    });
+  }
+
   const memory = new Map();
   const DB = {
     prepare(query) {

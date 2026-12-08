@@ -584,8 +584,8 @@ test('i nuovi gruppi scadono dopo 180 giorni, senza scadenza retroattiva', async
 });
 
 test('ogni pacchetto contiene dieci simboli ordinari e produce rulli coerenti', () => {
-  assert.equal(symbolPacks.length, 49);
-  assert.equal(symbolCatalog.size, 490);
+  assert.equal(symbolPacks.length, 50);
+  assert.equal(symbolCatalog.size, 500);
   const plan = { triggerAt: LIMIT.base, winAt: LIMIT.bonus };
   const faces = [{ id: 'franco' }, { id: 'marta' }];
   for (const { ids } of symbolPacks) {

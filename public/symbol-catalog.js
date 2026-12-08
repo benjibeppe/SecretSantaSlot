@@ -195,6 +195,11 @@ const themes = [
     'Pallone da basket', 'Guantoni da boxe', 'Racchetta da tennis', 'Bowling', 'Mazza e disco da hockey',
     'Guantone da baseball', 'Skateboard', 'Racchetta da ping pong', 'Pallina da golf', 'Bersaglio da freccette',
   ]],
+  // Le tre fatine sono illustrazioni originali; gli altri simboli sono di Nasha.
+  ['fate', 'Fate e animaletti', [
+    'Fatina del fuoco', 'Fatina del ghiaccio', 'Fatina del bosco', 'Gatto nel cesto', 'Lepre bianca',
+    'Panda rosso', 'Farfalla blu', 'Corona di fiori', 'Fragola al cioccolato', 'Bolla arcobaleno',
+  ]],
 ];
 
 export const symbolPacks = [

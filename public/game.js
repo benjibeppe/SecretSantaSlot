@@ -1,5 +1,7 @@
 export const LIMIT = { base: 20, bonus: 10 };
 export const MIN_GROUP_SIZE = 3;
+export const MAX_GROUP_SIZE = 200;
+export const MAX_EXCLUSIONS = 1000;
 export const CREDITS = { opening: 200, bet: 5 };
 export function creditBalance(baseCount = 0, bonusCount = 0) {
   return CREDITS.opening - CREDITS.bet * (baseCount + bonusCount);

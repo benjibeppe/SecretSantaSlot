@@ -1,8 +1,12 @@
+import { bindChoiceMenu } from './choice-menu.js';
 import { $, compareNames, element, showFieldError } from './dom.js?v=ordine-nomi';
 import { setupPortraitEditor } from './portrait-editor.js?v=mirino-fotocamera';
-import { exclusionConflict, MIN_GROUP_SIZE, normalizeName } from './game.js?v=catalogo-mobile';
-import { setupSymbolPicker } from './symbol-picker.js?v=cestino-touch';
+import { exclusionConflict, MIN_GROUP_SIZE, MAX_GROUP_SIZE, MAX_EXCLUSIONS, normalizeName } from './game.js?v=catalogo-mobile';
+import { setupSymbolPicker } from './symbol-picker.js?v=fate';
 import { setupGroupCalendar } from './group-calendar.js?v=data-breve';
+
+const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+const digest = async data => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', data)));
 
 export function setupGroupCreation({ api, inviteUrl }) {
   const symbolPicker = setupSymbolPicker();
@@ -32,6 +36,8 @@ export function setupGroupCreation({ api, inviteUrl }) {
   const exclusions = [];
   const portraits = new Map();
   const editPortrait = setupPortraitEditor();
+  let submission;
+  let access;
   let photoPermission = false;
   let people = new Map();
   let editing = '';
@@ -45,7 +51,7 @@ export function setupGroupCreation({ api, inviteUrl }) {
 
   function reviewNames() {
     const last = names.lastElementChild?.children[1];
-    if (!last || last.value.trim()) addName();
+    if ((!last || last.value.trim()) && names.childElementCount < MAX_GROUP_SIZE) addName();
     const groups = new Map();
     const rows = [...names.children].map((row, index) => {
       const [number, field, photo, remove, error] = row.children;
@@ -207,6 +213,10 @@ export function setupGroupCreation({ api, inviteUrl }) {
         option.setAttribute('aria-selected', 'false');
         option.setAttribute('aria-disabled', String(failed));
         option.addEventListener('click', () => {
+          if (exclusions.length >= MAX_EXCLUSIONS) {
+            showFieldError('group-create-error', 'Puoi aggiungere fino a ' + MAX_EXCLUSIONS + ' esclusioni.');
+            return;
+          }
           const rule = [editing, id];
           const issue = conflictFor([...exclusions, rule]);
           if (issue) {
@@ -348,6 +358,11 @@ export function setupGroupCreation({ api, inviteUrl }) {
     names.append(row);
   }
   function reset() {
+    submission = access = null;
+    $('private-invites').open = false;
+    $('manager-url').textContent = $('ticket-url').textContent = '';
+    $('copy-ticket').hidden = true;
+    showFieldError('group-row-notice', '');
     symbolPicker.reset();
     exclusions.length = 0;
     budget.value = '';
@@ -381,6 +396,23 @@ export function setupGroupCreation({ api, inviteUrl }) {
   viewport?.addEventListener('scroll', centerNameField);
   names.addEventListener('input', event => {
     if (event.isComposing) return;
+    const field = event.target;
+    if (!field.value.trim()) {
+      const associated = portraits.has(field.id) || exclusions.some(pair => pair.includes(field.id));
+      if (associated) {
+        clearPortrait(field.id);
+        for (let i = exclusions.length - 1; i >= 0; i--) {
+          if (exclusions[i].includes(field.id)) exclusions.splice(i, 1);
+        }
+        // Replace the emptied row with a fresh identity, including its camera icon.
+        const row = field.closest('.group-name-row');
+        addName();
+        const replacement = names.lastElementChild;
+        row.replaceWith(replacement);
+        replacement.querySelector('input').focus({ preventScroll: true });
+        showFieldError('group-row-notice', 'Nome svuotato. Foto ed esclusioni della riga sono state rimosse.');
+      }
+    }
     reviewNames();
     showFieldError('group-create-error', '');
     centerNameField();
@@ -463,6 +495,7 @@ export function setupGroupCreation({ api, inviteUrl }) {
     submit.disabled = true;
     submitLabel.textContent = 'Creazione in corso';
     createForm.setAttribute('aria-busy', 'true');
+    createForm.inert = true;
     showFieldError('group-create-error', '');
     try {
       const group = {
@@ -479,20 +512,34 @@ export function setupGroupCreation({ api, inviteUrl }) {
       }
       const hasPhotos = !form.entries().next().done;
       if (hasPhotos) form.set('group', JSON.stringify({ ...group, photoPermission }));
-      const { code } = await api('groups', { data: hasPhotos ? form : group, player: false });
+      // Store just the fingerprint and the random key, never the draft's names or photos.
+      const photoHashes = await Promise.all(participants.map(async ({ field }) => {
+        const portrait = portraits.get(field.id);
+        if (!portrait) return null;
+        portrait.digest ??= digest(await portrait.blob.arrayBuffer());
+        return portrait.digest;
+      }));
+      const shape = await digest(new TextEncoder().encode(JSON.stringify([group, photoHashes])));
+      if (submission?.shape !== shape) {
+        try { submission = JSON.parse(sessionStorage.getItem('pending-group')); } catch { submission = null; }
+      }
+      if (submission?.shape !== shape || !/^[a-f0-9]{64}$/.test(submission.key)) {
+        const key = hex(crypto.getRandomValues(new Uint8Array(32)));
+        submission = { shape, key };
+      }
+      try { sessionStorage.setItem('pending-group', JSON.stringify(submission)); } catch { /* Memory still covers retries. */ }
+      const manager = submission.key;
+      const { code } = await api('groups', { data: hasPhotos ? form : group, player: false, key: manager });
       for (const id of portraits.keys()) clearPortrait(id);
-      $('group-created-count').textContent = participantLabel(participantNames.length);
-      $('group-invite-code').textContent = code;
-      $('group-invite-link').textContent = inviteUrl(code, false);
-      $('enter-created-group').href = inviteUrl(code);
-      $('create-group').hidden = true;
-      $('group-created').hidden = false;
+      showCreated(code, manager, participantNames.length);
+      try { sessionStorage.removeItem('pending-group'); } catch { /* Storage is optional. */ }
       $('copy-group-code').focus();
     } catch (error) {
       showFieldError('group-create-error', error.message || 'Impossibile creare la lista. Riprova.');
     } finally {
       submit.disabled = false;
       submitLabel.textContent = 'Crea la lista';
+      createForm.inert = false;
       createForm.removeAttribute('aria-busy');
     }
   });
@@ -500,5 +547,85 @@ export function setupGroupCreation({ api, inviteUrl }) {
     const button = $('copy-group-' + kind);
     button.addEventListener('click', () => copyInvitation(button, 'group-invite-' + kind));
   }
-  return reset;
+  const memberPicker = $('access-member');
+  const memberOptions = $('access-options');
+  function chooseMember(option) {
+    for (const item of memberOptions.children) item.setAttribute('aria-selected', String(item === option));
+    memberPicker.value = option?.value || '';
+    $('access-name').textContent = option?.textContent || 'Scegli un nome';
+    $('copy-ticket').hidden = true;
+    $('access-status').textContent = '';
+  }
+  const setMemberMenu = bindChoiceMenu(memberPicker, $('access-panel'), memberOptions, chooseMember);
+
+  function showCreated(code, manager, count) {
+    access = { code, manager };
+    const manageUrl = new URL(inviteUrl(code, false));
+    manageUrl.pathname = manageUrl.pathname.replace(/partecipa$/, 'gestisci');
+    manageUrl.hash = manager;
+    $('manager-url').textContent = manageUrl.href;
+    $('group-created-count').textContent = count == null ? '' : participantLabel(count);
+    $('group-invite-code').textContent = code;
+    $('group-invite-link').textContent = inviteUrl(code, false);
+    $('enter-created-group').href = inviteUrl(code);
+    $('create-group').hidden = true;
+    $('group-created').hidden = false;
+    $('copy-ticket').hidden = true;
+    memberOptions.replaceChildren();
+    chooseMember(null);
+    setMemberMenu(false);
+    memberPicker.disabled = true;
+    $('access-status').textContent = '';
+  }
+  async function loadMembers() {
+    const current = access;
+    if (!current) return;
+    $('issue-ticket').disabled = true;
+    try {
+      const { members } = await api('group-access/members', { group: current.code, data: { manager: current.manager } });
+      if (current !== access) return;
+      memberOptions.replaceChildren(...members.sort((a, b) => compareNames(a.name, b.name)).map(({ id, name }) => {
+        const option = element('button', 'player-choice', name);
+        option.type = 'button';
+        option.value = id;
+        option.tabIndex = -1;
+        option.setAttribute('role', 'option');
+        return option;
+      }));
+      chooseMember(memberOptions.firstElementChild);
+      $('group-created-count').textContent = participantLabel(members.length);
+    } catch (error) {
+      if (current === access) $('access-status').textContent = error.message;
+    } finally {
+      if (current === access) $('issue-ticket').disabled = memberPicker.disabled = !memberOptions.childElementCount;
+    }
+  }
+  $('private-invites').addEventListener('toggle', () => {
+    if (!$('private-invites').open) setMemberMenu(false);
+    else if (!memberOptions.childElementCount) void loadMembers();
+  });
+  $('issue-ticket').addEventListener('click', async () => {
+    const current = access;
+    const name = $('access-name').textContent;
+    if (!memberPicker.value) return;
+    $('issue-ticket').disabled = memberPicker.disabled = true;
+    $('copy-ticket').hidden = true;
+    try {
+      const { ticket } = await api('group-access/issue', { group: current.code, data: { manager: current.manager, id: memberPicker.value } });
+      if (current !== access) return;
+      $('ticket-url').textContent = inviteUrl(current.code, false) + '#invito=' + ticket;
+      $('copy-ticket').hidden = false;
+      $('access-status').textContent = 'Invito pronto per ' + name + '.';
+    } catch (error) {
+      if (current === access) $('access-status').textContent = error.message;
+    } finally { if (current === access) memberPicker.disabled = $('issue-ticket').disabled = false; }
+  });
+  for (const [button, value] of [['copy-manager', 'manager-url'], ['copy-ticket', 'ticket-url']]) {
+    $(button).addEventListener('click', () => copyInvitation($(button), value));
+  }
+  return { reset, manage(code, manager) {
+    reset();
+    showCreated(code, manager);
+    $('private-invites').open = true;
+  } };
 }

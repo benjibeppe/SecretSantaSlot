@@ -1,5 +1,6 @@
+import { bindChoiceMenu } from './choice-menu.js';
 import { $, element, showFieldError } from './dom.js?v=ordine-nomi';
-import { paintSymbol, symbolCatalog, symbolPacks } from './symbol-catalog.js?v=nasha-30';
+import { paintSymbol, symbolCatalog, symbolPacks } from './symbol-catalog.js?v=fate';
 
 const classic = symbolPacks[0];
 const packOrder = [classic, ...symbolPacks.slice(1).sort((a, b) => a.name.localeCompare(b.name, 'it'))];
@@ -20,6 +21,7 @@ const themeTerms = {
   apres: 'apreski neve',
   natale: 'natalizio christmas xmas caos',
   palestra: 'gym fitness allenamento pesistica bodybuilding',
+  fate: 'fatina fatine fiaba fiabe fairy fairies',
 };
 const symbolTerms = {
   'maledizioni-6': 'hollow purple',
@@ -82,27 +84,12 @@ export function setupSymbolPicker() {
     }
   }
 
-  function showPackMenu(open, focus = false) {
-    packMenu.hidden = !open;
-    packPicker.setAttribute('aria-expanded', String(open));
-    if (!open) return;
-    const rect = packPicker.getBoundingClientRect();
-    const viewport = window.visualViewport;
-    const top = viewport?.offsetTop ?? 0;
-    const bottom = top + (viewport?.height ?? document.documentElement.clientHeight);
-    const above = rect.top - top - 12;
-    const below = bottom - rect.bottom - 12;
-    const opensUp = below < 160 && above > below;
-    packMenu.classList.toggle('opens-up', opensUp);
-    packMenu.style.setProperty('--player-choices-height', Math.max(50, opensUp ? above : below) + 'px');
-    if (focus) {
-      const current = options.querySelector('[aria-selected="true"]');
-      if (current) {
-        options.scrollTop = current.offsetTop - (options.clientHeight - current.offsetHeight) / 2;
-        current.focus({ preventScroll: true });
-      }
-    }
-  }
+  const showPackMenu = bindChoiceMenu(packPicker, packMenu, options, option => {
+    pack = symbolPacks.find(item => item.id === option.value);
+    search.value = '';
+    limit = resultsPerPage;
+    renderPack();
+  });
 
   function art(id) {
     const icon = element('span', 'symbol-picker-art');
@@ -151,14 +138,13 @@ export function setupSymbolPicker() {
 
   function render() {
     showRemoval();
-    const total = chosen.size + '/' + capacity;
-    $('group-symbol-summary').textContent = total;
-    count.textContent = total;
+    count.textContent = String(chosen.size);
     if (panel.hidden) return;
     const packInUse = pack.ids.every(id => chosen.has(id));
     usePack.textContent = packInUse ? 'In uso' : 'Usa pacchetto';
     usePack.setAttribute('aria-disabled', String(packInUse));
     usePack.setAttribute('aria-label', packInUse ? pack.name + ' in uso' : 'Usa pacchetto ' + pack.name);
+    $('group-symbol-complete').hidden = !chosen.size || chosen.size === capacity;
     const ids = [...chosen];
     preview.replaceChildren(...Array.from({ length: capacity }, (_, index) => {
       const id = ids[index];
@@ -176,7 +162,7 @@ export function setupSymbolPicker() {
     }));
     hint.textContent = chosen.size === capacity
       ? 'Selezione completa.'
-      : 'Scegli un pacchetto o aggiungi i simboli uno alla volta.';
+      : chosen.size ? 'Aggiungi altri simboli o completa la selezione.' : 'Con la selezione vuota userai il pacchetto Classico.';
     for (const button of results.children) {
       const selected = chosen.has(button.dataset.symbol);
       button.setAttribute('aria-pressed', String(selected));
@@ -211,6 +197,14 @@ export function setupSymbolPicker() {
     options.append(option);
   }
 
+  $('group-symbol-complete').addEventListener('click', () => {
+    for (const id of classic.ids) {
+      if (chosen.size === capacity) break;
+      chosen.add(id);
+    }
+    showFieldError('group-symbol-error', '');
+    render();
+  });
   toggle.addEventListener('click', () => setExpanded(panel.hidden));
   usePack.addEventListener('click', () => {
     if (usePack.getAttribute('aria-disabled') === 'true') return;
@@ -218,47 +212,7 @@ export function setupSymbolPicker() {
     showFieldError('group-symbol-error', '');
     render();
   });
-  packPicker.addEventListener('click', () => showPackMenu(packMenu.hidden, true));
-  packPicker.addEventListener('keydown', event => {
-    if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
-    event.preventDefault();
-    showPackMenu(true, true);
-  });
-  options.addEventListener('click', event => {
-    const option = event.target.closest('button');
-    if (!option) return;
-    pack = symbolPacks.find(item => item.id === option.value);
-    search.value = '';
-    limit = resultsPerPage;
-    renderPack();
-    showPackMenu(false);
-    packPicker.focus({ preventScroll: true });
-  });
-  options.addEventListener('keydown', event => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      showPackMenu(false);
-      packPicker.focus({ preventScroll: true });
-      return;
-    }
-    const items = [...options.children];
-    const current = items.indexOf(document.activeElement);
-    const next = {
-      ArrowUp: (current - 1 + items.length) % items.length,
-      ArrowDown: (current + 1) % items.length,
-      Home: 0,
-      End: items.length - 1,
-    }[event.key];
-    if (next === undefined) return;
-    event.preventDefault();
-    items[next].focus();
-  });
-  const packWrap = packPicker.parentElement;
-  packWrap.addEventListener('focusout', event => {
-    if (!packWrap.contains(event.relatedTarget)) showPackMenu(false);
-  });
   document.addEventListener('click', event => {
-    if (!packMenu.hidden && !packWrap.contains(event.target)) showPackMenu(false);
     if (pendingRemoval && !pendingRemoval.contains(event.target)) showRemoval();
   });
   search.addEventListener('input', () => {
@@ -300,6 +254,7 @@ export function setupSymbolPicker() {
       renderPack();
     },
     selection() {
+      if (!chosen.size) return [...classic.ids];
       if (chosen.size === capacity) return [...chosen];
       setExpanded(true);
       const missing = capacity - chosen.size;

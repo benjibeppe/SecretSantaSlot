@@ -7,8 +7,8 @@
   <meta name="description" content="Fai girare la slot e scopri a chi portare un regalo.">
   <title>Secret Santa Slot</title>
   <link rel="icon" href="{{site_base}}/favicon.svg?v=cappello-grande" type="image/svg+xml">
-  <link rel="stylesheet" href="{{site_base}}/style.css?v=font-pulsanti">
-  <script type="module" src="{{site_base}}/app.js?v=font-pulsanti"></script>
+  <link rel="stylesheet" href="{{site_base}}/style.css?v=fate">
+  <script type="module" src="{{site_base}}/app.js?v=fate"></script>
 </head>
 <body>
   <div class="bonus-atmosphere" aria-hidden="true"></div>
@@ -45,13 +45,13 @@
               <output id="group-participant-count" aria-label="0 partecipanti" role="status">0</output>
             </div>
             <div id="group-names" class="group-names"></div>
+            <p id="group-row-notice" role="status" hidden></p>
             <p id="group-roster-error" class="group-error" role="status" hidden></p>
             <p id="group-duplicate-count" class="group-error" role="status" hidden></p>
           </section>
           <section class="group-exclusion-section symbol-picker" aria-labelledby="group-symbol-title">
             <button id="group-symbol-toggle" class="startup-go group-section-toggle" type="button" aria-expanded="false" aria-controls="group-symbol-panel">
               <span id="group-symbol-title">Simboli della slot</span>
-              <span id="group-symbol-summary">0/10</span>
             </button>
             <div id="group-symbol-panel" hidden>
               <span id="group-symbol-pack-title" class="symbol-picker-label">Pacchetto</span>
@@ -70,15 +70,18 @@
               <div class="symbol-picker-tray">
                 <div class="symbol-picker-heading">
                   <h3>La tua selezione</h3>
-                  <output id="group-symbol-count" aria-live="polite">0/10</output>
+                  <output class="symbol-picker-count" aria-live="polite" aria-label="Simboli selezionati">
+                    <strong id="group-symbol-count">0</strong><span> / 10</span>
+                  </output>
                 </div>
                 <div id="group-symbol-preview" role="group" aria-label="Simboli scelti"></div>
                 <p id="group-symbol-hint" aria-live="polite"></p>
+                <button id="group-symbol-complete" type="button" class="startup-go startup-secondary" hidden>Completa con Classico</button>
                 <p id="group-symbol-error" class="group-error" role="status" hidden></p>
               </div>
               <label class="symbol-picker-search" for="group-symbol-search">
                 <span class="symbol-picker-label">Cerca per tema o nome</span>
-                <input id="group-symbol-search" type="search" placeholder="Es. Gojo, One Piece, 67"
+                <input id="group-symbol-search" type="search" placeholder="Es. Spazio, birra, chitarra"
                   autocomplete="off" enterkeyhint="search" aria-controls="group-symbol-results">
               </label>
               <p id="group-symbol-matches" role="status" hidden></p>
@@ -168,9 +171,30 @@
               <path d="M8 4.5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-13a2 2 0 0 0-2-2h-2M8 11h8m-8 4h6"/>
             </svg>
           </button>
+          <details id="private-invites">
+            <summary>Accessi personali</summary>
+            <p>Conserva questo link solo per te. Ti permette di riservare un nome o recuperare una partita.</p>
+            <button type="button" id="copy-manager" class="startup-go startup-secondary">Copia il link di gestione</button>
+            <span id="manager-url" hidden></span>
+            <label id="access-label" for="access-member">Partecipante</label>
+            <div class="player-picker-wrap">
+              <button id="access-member" class="player-picker" type="button" aria-haspopup="listbox"
+                aria-labelledby="access-label access-name" aria-expanded="false" aria-controls="access-options" disabled>
+                <span id="access-name">Scegli un nome</span>
+              </button>
+              <div id="access-panel" class="player-choices-panel" hidden>
+                <div id="access-options" class="player-choices" role="listbox" aria-labelledby="access-label"></div>
+              </div>
+            </div>
+            <button type="button" id="issue-ticket" class="startup-go startup-secondary">Genera invito personale</button>
+            <p>L’invito sostituisce l’accesso precedente. Invialo solo alla persona scelta.</p>
+            <button type="button" id="copy-ticket" class="startup-go" hidden>Copia invito personale</button>
+            <span id="ticket-url" hidden></span>
+            <p id="access-status" role="status"></p>
+          </details>
           <input id="group-copy-fallback" class="group-copy-fallback" type="text" aria-label="Testo da copiare" readonly hidden>
           <p id="group-copy-status" class="group-copy-toast" role="status" aria-atomic="true"></p>
-          <a id="enter-created-group" class="startup-go startup-secondary" href="{{site_base}}/partecipa">Partecipa</a>
+          <a id="enter-created-group" class="startup-go" href="{{site_base}}/partecipa">Partecipa</a>
         </div>
         <div class="menu-footer">
           <button type="button" class="menu-link">Menu</button>
@@ -182,6 +206,8 @@
           <label for="group-join-code">Codice del Secret Santa</label>
           <input id="group-join-code" name="codice" type="text" placeholder="Inserisci il codice"
             autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="group-join-error">
+          <label id="join-copy-note" for="join-copy-fallback" hidden>Puoi copiare il link d’invito qui.</label>
+          <input id="join-copy-fallback" type="text" aria-label="Link d’invito da copiare" readonly hidden>
           <p id="group-join-error" class="group-error" role="status" hidden></p>
           <button id="group-join-submit" class="startup-go" type="submit">Avvia</button>
         </form>
@@ -386,5 +412,6 @@
       <button id="portrait-remove" class="portrait-text-action" type="button" hidden>Rimuovi foto</button>
     </div>
   </dialog>
+  <div id="invite-toast" class="group-copy-toast" role="status" aria-atomic="true"></div>
 </body>
 </html>

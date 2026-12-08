@@ -1,6 +1,7 @@
 import { $, compareNames, element, routePath, showFieldError, sitePath } from './dom.js?v=percorso-sito';
-import { paintSymbol, symbolCatalog } from './symbol-catalog.js?v=nasha-30';
-import { setupGroupCreation } from './group-creation.js?v=font-creazione';
+import { paintSymbol, symbolCatalog } from './symbol-catalog.js?v=fate';
+import { mountStartupReels, animateStartup } from './startup.js';
+import { rollReel } from './reels.js';
 import {
   CREDITS, creditBalance, BONUS_FILLER, BONUS_SYMBOL, REELS, PAYOUT_LINES, bonusPool, classicSymbolIds, randomInt, randomPlan, replaySpin, resultFor, reelGrid,
 } from './game.js?v=catalogo-mobile';
@@ -23,12 +24,13 @@ function playerHeaders() {
   const key = routePath(location.pathname) === '/gioca' ? location.hash.slice(1) : '';
   return key ? { Authorization: 'Bearer ' + key } : {};
 }
-async function api(path, { data, post = Boolean(data), player = true, signal, group = groupCode } = {}) {
+async function api(path, { data, post = Boolean(data), player = true, signal, key, group = groupCode } = {}) {
   const headers = player ? playerHeaders() : {};
+  if (key) headers['idempotency-key'] = key;
   const isForm = data instanceof FormData;
   if (data && !isForm) headers['Content-Type'] = 'application/json';
   const params = new URLSearchParams();
-  if (group && (path === 'game' || path.startsWith('game/'))) params.set('gruppo', group);
+  if (group && (path === 'game' || path.startsWith('game/') || path.startsWith('group-access/'))) params.set('gruppo', group);
   if (['game', 'game/identify', 'game/enter', 'game/spin'].includes(path)) params.set('anticipa', '1');
   const query = params.toString();
   const response = await fetch(sitePath('/api/' + path) + (query ? '?' + query : ''), {
@@ -430,10 +432,13 @@ function showReceipt() {
     element('strong', 'gift-name', winner.name),
   );
   if (game.receipt.budget || date) {
-    const details = element('div', 'gift-details');
-    if (game.receipt.budget) details.append('Budget ', element('strong', '', game.receipt.budget));
-    if (game.receipt.budget && date) details.append(' · ');
-    if (date) details.append('Scambio ', element('strong', '', date));
+    const details = element('dl', 'gift-details');
+    for (const [label, value] of [['Budget', game.receipt.budget], ['Scambio', date]]) {
+      if (!value) continue;
+      const row = element('div', 'gift-detail');
+      row.append(element('dt', '', label), element('dd', '', value));
+      details.append(row);
+    }
     identity.append(details);
   }
   const portrait = element('div', 'gift-portrait');
@@ -647,120 +652,6 @@ function revealBonus() {
   playSpinSound(bonusChime);
 }
 
-function rollReel({ reel, track }, pool, phase, index) {
-  const ordinary = phase === 'base' ? pool.filter(cell => cell !== BONUS_SYMBOL) : pool;
-  const pick = options => options[randomInt(options.length)];
-  let frame;
-  let previous;
-  let distance = 0;
-  let rowIndex = 0;
-  const rows = track.childElementCount;
-  const parkedTiles = new Map();
-  let parkedCount = 0;
-  let bonusTiles = [...track.children].filter(node => node.dataset.cell === BONUS_SYMBOL).length;
-  let speed = .003;
-  let cruise = (rows === 1 ? .009 : .015) + index * .0007;
-  let brake;
-
-  function prepend(cell) {
-    const key = cell ?? '';
-    const stack = parkedTiles.get(key);
-    const parked = stack?.pop();
-    const next = parked || tile(cell, phase);
-    if (parked) {
-      parkedCount--;
-      if (!stack.length) parkedTiles.delete(key);
-    }
-    next.classList.remove('matched', 'paid-tile');
-    next.setAttribute('aria-hidden', 'true');
-    if (key === BONUS_SYMBOL) bonusTiles++;
-    track.prepend(next);
-  }
-
-  function nextRandom() {
-    return pick(bonusTiles ? ordinary : pool);
-  }
-
-  function tick(now) {
-    frame = undefined;
-    const elapsed = Math.min(now - (previous ?? now), 32);
-    previous = now;
-    let progress = 0;
-    if (brake) {
-      progress = Math.min(1, (now - brake.start) / brake.duration);
-      const t = progress;
-      const eased = t * t * (3 - 2 * t) + brake.slope * t * (1 - t) ** 2;
-      const next = progress === 1 ? brake.to : brake.from + (brake.to - brake.from) * eased;
-      if (elapsed) speed = (next - distance) / elapsed;
-      distance = next;
-    } else {
-      speed += (cruise - speed) * Math.min(elapsed / 105, 1);
-      distance += speed * elapsed;
-    }
-
-    const crossedRow = rowIndex < Math.floor(distance);
-    while (rowIndex < Math.floor(distance)) {
-      const departed = track.lastElementChild;
-      const key = departed.dataset.cell;
-      departed.remove();
-      if (key === BONUS_SYMBOL) bonusTiles--;
-      if (parkedCount < 16) {
-        const stack = parkedTiles.get(key);
-        if (stack) stack.push(departed);
-        else parkedTiles.set(key, [departed]);
-        parkedCount++;
-      }
-      prepend(brake ? brake.queue.shift() : nextRandom());
-      rowIndex++;
-    }
-    if (crossedRow && (index === 0 || cruise < .01)) playSpinSound(tickSound);
-    track.style.transform = `translate3d(0, ${(distance - rowIndex - 1) * 100 / (rows + 1)}%, 0)`;
-    if (progress === 1) {
-      const completed = brake;
-      brake = undefined;
-      completed.resolve();
-    } else frame = requestAnimationFrame(tick);
-  }
-
-  track.setAttribute('aria-hidden', 'true');
-  prepend(nextRandom());
-  track.style.transform = `translate3d(0, ${-100 / (rows + 1)}%, 0)`;
-  reel.classList.add('spinning');
-  frame = requestAnimationFrame(tick);
-
-  return {
-    slow(waitingForResult = false) {
-      cruise = waitingForResult ? .002 : rows === 1 ? .005 : .007;
-      if (!waitingForResult) reel.classList.add('hesitating');
-    },
-    settle(cells, quick = false) {
-      return new Promise(resolve => {
-        brake?.resolve();
-        // One hidden leading tile keeps the final symbols aligned when the strip stops.
-        const queue = [...cells].reverse();
-        queue.push(pick(ordinary));
-        if (!quick) queue.unshift(...Array.from({ length: rows }, () => pick(ordinary)));
-        const duration = quick ? 155 : reel.classList.contains('hesitating') ? (rows === 1 ? 690 : 1160) : (rows === 1 ? 495 : 670);
-        const to = rowIndex + queue.length;
-        brake = {
-          start: performance.now(), from: distance, to, queue, duration,
-          slope: Math.min(2.5, (speed * duration) / (to - distance)), resolve,
-        };
-        if (frame === undefined) frame = requestAnimationFrame(tick);
-      });
-    },
-    stop() {
-      cancelAnimationFrame(frame);
-      brake?.resolve();
-      brake = undefined;
-      if (track.childElementCount > rows) track.firstElementChild.remove();
-      track.style.removeProperty('transform');
-      track.removeAttribute('aria-hidden');
-      reel.classList.remove('spinning', 'hesitating');
-    },
-  };
-}
-
 async function spin() {
   const { phase } = game;
   const number = spinNumber(game);
@@ -805,7 +696,7 @@ async function spin() {
     showPayout([]);
     $('status').textContent = 'I rulli stanno girando…';
     if (!motion.matches) {
-      rollers = reels.map((column, index) => rollReel(column, pool, phase, index));
+      rollers = reels.map((column, index) => rollReel(column, pool, phase, index, tile, () => playSpinSound(tickSound)));
       arrowRotation?.updatePlaybackRate(idleArrowPeriod / 850);
     }
     playSpinSound(startSound);
@@ -947,9 +838,9 @@ async function enter() {
   const curtain = $('bonus-transition');
   const bounds = frame.getBoundingClientRect();
   const centerY = bounds.top + bounds.height / 2;
-  const beats = [410, 600, 805];
-  const grow = 730;
-  const dissolve = { delay: grow, duration: 350, easing: 'ease-in-out' };
+  const beats = [520, 670, 820];
+  const grow = 840;
+  const dissolve = { delay: grow * .63, duration: 490, easing: 'ease-in-out' };
   const santas = winners.map((winner, column) => {
     const rect = winner.parentElement.getBoundingClientRect();
     const santa = element('div', 'transition-santa');
@@ -962,6 +853,7 @@ async function enter() {
   curtain.replaceChildren(...santas.map(({ santa }) => santa));
   curtain.hidden = false;
   frame.classList.add('folding-rows');
+  cabinet.classList.add('bonus-arrival');
   showPayout([]);
   bonusOpeningSound(beats);
 
@@ -974,6 +866,7 @@ async function enter() {
       ], { duration: beat - column * 55, delay: column * 55, easing: 'cubic-bezier(.36,.03,.24,1)', fill: 'both' });
     });
     await delay(beats.at(-1));
+    const oldWidth = gameLayout.getBoundingClientRect().width;
     game = next;
     render();
     frame.classList.add('unveiling-faces');
@@ -983,10 +876,15 @@ async function enter() {
       const tile = track.firstElementChild;
       return { rect: tile.getBoundingClientRect(), symbol: tile.firstElementChild };
     });
+    const newWidth = gameLayout.getBoundingClientRect().width;
+    const morph = { duration: dissolve.delay + dissolve.duration, easing: 'cubic-bezier(.35,0,.2,1)' };
+    if (Math.abs(oldWidth - newWidth) > 1) {
+      gameLayout.animate([{ width: oldWidth + 'px' }, { width: newWidth + 'px' }], morph);
+    }
     const change = frame.animate([
       { height: bounds.height + 'px' },
       { height: bonusBounds.height + 'px' },
-    ], { duration: grow + dissolve.duration, easing: 'cubic-bezier(.22,.74,.28,1)' });
+    ], morph);
     santas.forEach(({ santa, rect }, column) => {
       const target = portraits[column];
       const targetCenter = target.rect.left + target.rect.width / 2 - bonusBounds.left - frame.clientLeft;
@@ -994,11 +892,18 @@ async function enter() {
         { left: santa.style.left, width: rect.width + 'px', height: rect.height + 'px', transform: 'translate(-50%, -50%) scale(1.06)' },
         { left: targetCenter + 'px', width: target.rect.width + 'px', height: target.rect.height + 'px', transform: 'translate(-50%, -50%)' },
       ], { duration: grow, easing: 'cubic-bezier(.22,.74,.28,1)', fill: 'forwards' });
+      for (let ray = 0; ray < 6; ray++) {
+        const star = element('i', 'arrival-star');
+        star.style.setProperty('--angle', (ray * 60 + column * 13) + 'deg');
+        star.style.animationDelay = (dissolve.delay - 160 + column * 35) + 'ms';
+        santa.append(star);
+      }
       santa.animate([{ opacity: 1 }, { opacity: 0 }], { ...dissolve, fill: 'both' });
       target.symbol.animate([{ opacity: 0 }, { opacity: 1 }], { ...dissolve, fill: 'backwards' });
     });
     await change.finished;
   } finally {
+    cabinet.classList.remove('bonus-arrival');
     frame.classList.remove('folding-rows', 'unveiling-faces');
     curtain.hidden = true;
     curtain.replaceChildren();
@@ -1253,10 +1158,13 @@ $('change-player').addEventListener('click', () => gameAction(async () => {
   requestAnimationFrame(() => playerPicker.focus({ preventScroll: true }));
 }));
 
+let validatedOptions;
 async function prepareSlot(navigation) {
-  const signal = timedSignal(3300, navigation);
+  const signal = timedSignal(12000, navigation);
+  const cached = validatedOptions?.code === groupCode ? validatedOptions.options : null;
+  validatedOptions = null;
   const [choices, current] = await Promise.allSettled([
-    api('game/options', { player: false, signal }),
+    cached || api('game/options', { player: false, signal }),
     api('game', { signal }),
   ]);
   navigation?.throwIfAborted();
@@ -1307,42 +1215,6 @@ function refreshGroupNames() {
   return pending.promise;
 }
 
-function mountStartupReels() {
-  const previews = [['bologna', 'birra', 'vino'], ['cola', 'tortellino', 'svapo'], ['rum', 'vino', 'bologna']];
-  const belts = [
-    ['startup-upper', ['bologna', 'canna', 'rum', 'cola', 'tortellino', 'birra']],
-    ['startup-lower', ['vino', BONUS_SYMBOL, 'svapo', 'tortellino', 'iqos', 'rum']],
-  ];
-  for (const [id, icons] of belts) {
-    $(id).replaceChildren(...Array.from({ length: 2 }, () => {
-      const strip = element('div', 'startup-belt-strip');
-      for (const cell of icons) {
-        const icon = element('div', 'startup-belt-icon');
-        icon.append(symbol(cell, 'base'));
-        strip.append(icon);
-      }
-      return strip;
-    }));
-  }
-  const startupReels = $('startup-reels');
-  startupReels.setAttribute('aria-hidden', 'true');
-  startupReels.replaceChildren(...previews.map((symbols, index) => {
-    const reelWindow = element('div', 'startup-window');
-    const strip = element('div', 'startup-strip');
-    const steps = 12 + index * 2;
-    const cells = Array.from({ length: steps }, (_, step) => symbols[step % symbols.length]);
-    cells.push(BONUS_SYMBOL);
-    strip.style.setProperty('--roll-start', 'calc(var(--loader-cell) * -' + steps + ')');
-    for (const cell of cells.reverse()) {
-      const item = element('div', 'startup-cell');
-      item.append(symbol(cell, 'base'));
-      strip.append(item);
-    }
-    reelWindow.append(strip);
-    return reelWindow;
-  }));
-}
-
 async function finishStartup(loader, signal) {
   const slot = (async () => {
     await actionDone;
@@ -1353,55 +1225,8 @@ async function finishStartup(loader, signal) {
     game = { phase: 'loading', faces: [] };
     await startGame(signal);
   })();
-  const started = performance.now();
-  const duration = 2500;
-  const reveal = 420;
-  const rollTime = duration - reveal;
-  const reels = motion.matches ? [] : [...$('startup-reels').querySelectorAll('.startup-strip')].flatMap((strip, index) => {
-    const travel = strip.getBoundingClientRect().height - strip.firstElementChild.getBoundingClientRect().height;
-    const animation = strip.animate?.([
-      { transform: 'translateY(' + -travel + 'px)' },
-      { transform: 'translateY(0)' },
-    ], { duration: rollTime - (2 - index) * 270, easing: 'cubic-bezier(.25,.12,.32,1)', fill: 'both' });
-    return animation ? [animation] : [];
-  });
-  let frame;
-  let value = -1;
-  function progress(next) {
-    if (value === next) return;
-    value = next;
-    $('startup-percent').textContent = value + '%';
-    $('startup-progress').setAttribute('aria-valuenow', String(value));
-    $('startup-fill').style.setProperty('--ready', String(value / 100));
-  }
-  function update(now) {
-    progress(Math.min(99, Math.max(0, Math.floor(100 * (now - started) / rollTime))));
-    if (value < 99) frame = requestAnimationFrame(update);
-  }
-  function stopAnimation() {
-    cancelAnimationFrame(frame);
-    reels.forEach(animation => animation.cancel());
-  }
-  progress(0);
-  frame = requestAnimationFrame(update);
-  signal.addEventListener('abort', stopAnimation, { once: true });
-  try {
-    if (reels.length) await Promise.all(reels.map(animation => animation.finished.catch(() => {})));
-    else await new Promise(resolve => setTimeout(resolve, rollTime));
-    if (signal.aborted) return;
-    cancelAnimationFrame(frame);
-    progress(100);
-    loader.classList.add('landed');
-    await slot;
-    if (signal.aborted) return;
-    loader.classList.add('ready');
-    await new Promise(resolve => setTimeout(resolve, reveal));
-    if (signal.aborted) return;
-    loader.hidden = true;
-  } finally {
-    signal.removeEventListener('abort', stopAnimation);
-    stopAnimation();
-  }
+  await animateStartup(loader, signal, slot, motion);
+  if (signal.aborted) return;
   const header = document.querySelector('.top');
   header.inert = false;
   $('main').inert = false;
@@ -1413,10 +1238,19 @@ function openSlot() {
   const header = document.querySelector('.top');
   const field = $('group-join-code');
   const joinSubmit = $('group-join-submit');
-  const resetCreation = setupGroupCreation({ api, inviteUrl: (code, preview) => startupUrl('/partecipa', code, preview) });
+  let creation;
+  let creationLoad;
+  let inviteToastTimer;
+  function loadCreation() {
+    creationLoad ??= import('./group-creation.js?v=fate').then(({ setupGroupCreation }) => {
+      creation = setupGroupCreation({ api, inviteUrl: (code, preview) => startupUrl('/partecipa', code, preview) });
+      return creation;
+    }).catch(error => { creationLoad = null; throw error; });
+    return creationLoad;
+  }
   let navigation;
   let validating;
-  mountStartupReels();
+  mountStartupReels(symbol);
   $('open-create').href = startupUrl('/crea');
   $('open-join').href = startupUrl('/partecipa');
 
@@ -1427,6 +1261,7 @@ function openSlot() {
   }
 
   function showRoute(animate = false) {
+    $('join-copy-note').hidden = $('join-copy-fallback').hidden = true;
     navigation?.abort();
     validating?.abort();
     namesRequest?.controller.abort();
@@ -1436,7 +1271,20 @@ function openSlot() {
     navigation = new AbortController();
     const current = new URL(location.href);
     const route = routePath(current.pathname);
-    const create = route === '/crea';
+    const managing = route === '/gestisci';
+    const create = route === '/crea' || managing;
+    if (create) {
+      const currentNavigation = navigation;
+      const panel = $('startup-create');
+      panel.inert = true;
+      $('create-title').textContent = managing ? 'Gestisci gli accessi' : 'Crea un Secret Santa';
+      loadCreation().then(form => {
+        if (currentNavigation.signal.aborted) return;
+        if (managing) form.manage(current.searchParams.get('codice'), current.hash.slice(1));
+      }).catch(() => {
+        if (!currentNavigation.signal.aborted) showFieldError('group-create-error', 'Caricamento non riuscito. Ricarica la pagina.');
+      }).finally(() => { if (!currentNavigation.signal.aborted) panel.inert = false; });
+    }
     const join = route === '/partecipa';
     const legacy = route === '/gioca';
     const loading = history.state?.slotStarted === true;
@@ -1480,10 +1328,35 @@ function openSlot() {
     if (!link || link.hasAttribute('data-privacy-link') || event.defaultPrevented || event.button !== 0 ||
       event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
+    const invite = link.id === 'enter-created-group' ? $('group-invite-link').textContent : '';
+    // Start the clipboard operation in the tap handler, while iOS still grants activation.
+    const copy = invite && (async () => {
+      try { await navigator.clipboard.writeText(invite); return true; }
+      catch { return false; }
+    })();
     if (!mutedPreview) void playMusic();
-    if (link.id === 'open-create' && !$('group-created').hidden) resetCreation();
+    if (link.id === 'open-create' && !$('group-created').hidden) creation?.reset();
     history.pushState(null, '', link.href);
     showRoute(true);
+    if (copy) {
+      const current = navigation.signal;
+      copy.then(copied => {
+        if (current.aborted) return;
+        const toast = $('invite-toast');
+        clearTimeout(inviteToastTimer);
+        if (copied) {
+          toast.textContent = 'Link d’invito copiato';
+          inviteToastTimer = setTimeout(() => { toast.textContent = ''; }, 2300);
+        } else {
+          toast.textContent = '';
+          $('join-copy-note').hidden = false;
+          const fallback = $('join-copy-fallback');
+          fallback.value = invite;
+          fallback.hidden = false;
+          fallback.onfocus = () => fallback.select();
+        }
+      });
+    }
   });
   window.addEventListener('popstate', () => showRoute(true));
   function returnToMenu() {
@@ -1513,8 +1386,17 @@ function openSlot() {
     validating = new AbortController();
     const { signal } = validating;
     try {
-      await api('game/options', { player: false, group: code, signal: timedSignal(6000, signal) });
+      const ticket = new URLSearchParams(location.hash.slice(1)).get('invito');
+      if (ticket && new URL(location.href).searchParams.get('codice') !== code) {
+        throw new Error('Il codice deve corrispondere al tuo invito personale.');
+      }
+      if (ticket) {
+        await api('group-access/redeem', { data: { ticket }, group: code, signal });
+      }
+      if (ticket) history.replaceState(null, '', startupUrl('/partecipa', code));
+      const options = await api('game/options', { player: false, group: code, signal: timedSignal(12000, signal) });
       if (signal.aborted) return;
+      validatedOptions = { code, options };
       history.replaceState(null, '', startupUrl('/partecipa', code));
       history.pushState({ slotStarted: true }, '', location.href);
       showRoute();
@@ -1522,7 +1404,8 @@ function openSlot() {
       if (signal.aborted) return;
       field.readOnly = false;
       joinSubmit.disabled = false;
-      codeError(error.message || 'Impossibile aprire il gruppo. Riprova.');
+      codeError(error.name === 'TimeoutError' || error instanceof TypeError
+        ? 'La connessione è lenta o assente. Controllala e riprova.' : error.message);
       field.focus();
     }
   });
