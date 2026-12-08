@@ -373,8 +373,11 @@ body:has(#startup[hidden]):has(.game-layout:not([hidden]) .cabinet.bonus) .bonus
 .privacy-document .privacy-back { margin: 1.3rem 0 0 }
 .group-copy-field {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .75rem;
-  min-height: 48px; padding: .6rem .75rem; border: 1px solid #dfa96596; border-radius: 8px;
-  background: #240f20; color: var(--cream); text-align: left; overflow-wrap: anywhere;
+  justify-items: stretch; min-height: 48px; padding: .6rem .75rem;
+  text-align: left; overflow-wrap: anywhere;
+}
+.group-copy-field:not(.startup-go) {
+  border: 1px solid #dfa96596; border-radius: 8px; background: #240f20; color: var(--cream);
 }
 .group-copy-field:hover { border-color: var(--gold-light); background: #351728 }
 .group-code, #group-join-code {
@@ -385,10 +388,9 @@ body:has(#startup[hidden]):has(.game-layout:not([hidden]) .cabinet.bonus) .bonus
 .group-code { font-size: clamp(1.12rem, 5vw, 1.45rem); color: var(--gold-light) }
 #group-join-code { font-size: 1.0625rem }
 #group-join-code::placeholder { font-family: var(--sans); font-weight: 400; letter-spacing: normal }
-#group-invite-link { font-size: .85rem }
 .group-copy-icon { width: 21px; height: 21px; color: var(--gold-light) }
 .group-copy-fallback.clipboard-buffer { position: fixed; top: 0; left: 0; opacity: 0; pointer-events: none }
-.group-form .group-copy-toast, #invite-toast {
+#invite-toast {
   position: fixed; z-index: 1; bottom: max(18px, env(safe-area-inset-bottom)); left: 50%;
   width: max-content; max-width: calc(100% - 32px); padding: .55rem 1rem; text-align: center;
   color: #301324; background: var(--gold-light); border-radius: 100px; font-size: .9rem; font-weight: 750;
@@ -1472,7 +1474,56 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
 
 .symbol-picker-more:hover { text-decoration: underline }
 
-#private-invites { border-top: 1px solid var(--gold, #b99356); padding-top: .75rem }
-#private-invites summary { cursor: pointer; font-weight: 700 }
-#private-invites[open] > :not(summary, [hidden]) { display: block; margin-top: .75rem }
-#private-invites button { width: 100% }
+.management-section {
+  border: 1px solid #e6b36555;
+  border-radius: 12px;
+  background: #210f20a8;
+}
+.refresh-progress {
+  display: inline-flex; align-items: center; gap: .4rem; min-height: 42px;
+  padding: .4rem .65rem; border: 1px solid #e6b36570; border-radius: 8px;
+  background: #e6b36516; color: var(--gold-light); font-size: .88rem; font-weight: 650;
+}
+.refresh-progress:hover:not(:disabled) { background: #e6b3652b }
+.refresh-progress:disabled { opacity: .6 }
+.management-section summary {
+  display: flex; justify-content: space-between; align-items: center;
+  min-height: 48px; gap: .7rem; padding: .6rem .9rem; cursor: pointer;
+  list-style: none; color: var(--gold-light); font: 700 1.15rem/1.2 var(--serif);
+}
+.management-section summary::-webkit-details-marker { display: none }
+.management-section summary::after {
+  content: ''; width: 8px; height: 8px; flex: 0 0 8px; margin-inline-end: 3px;
+  border: solid var(--gold); border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.management-section[open] summary::after { transform: rotate(225deg) }
+.management-section[open] summary { border-bottom: 1px solid #e6b36537 }
+.management-content { display: grid; gap: .7rem; padding: .85rem .9rem }
+.management-content p { font-size: .9rem; line-height: 1.5 }
+#access-label { color: var(--cream); font-weight: 650 }
+#access-status:empty, #group-progress-status:empty { display: none }
+.group-progress-tools { justify-self: end }
+.group-progress-list {
+  list-style: none; display: grid; gap: .38rem; margin: 0; padding: 0;
+  max-height: 17rem; overflow: auto; overscroll-behavior: contain;
+}
+.group-progress-row {
+  display: flex; justify-content: space-between; align-items: center; gap: .45rem .75rem; flex-wrap: wrap;
+  padding: .55rem .65rem; background: #e6b3650c; border-radius: 7px;
+}
+.group-progress-name { min-width: 0; overflow-wrap: anywhere }
+.group-progress-name strong { color: var(--cream); font-size: .95rem }
+.group-progress-name small { display: block; color: var(--muted); font-size: .8rem; line-height: 1.35 }
+.group-progress-badge {
+  flex: none; padding: .22rem .55rem; border-radius: 999px;
+  background: #d7bec226; color: var(--cream); font-size: .78rem;
+}
+.group-progress-badge[data-progress="playing"] { background: #f4ba4e27; color: #ffdd95 }
+.group-progress-badge[data-progress="done"] { background: #80d2a728; color: #b6efd1 }
+
+#group-created .group-copy-field.startup-secondary {
+  background: #2d1426;
+  border-color: #e6b36570;
+  color: #ffe2a1;
+}
+#group-created .group-copy-field.startup-secondary:hover { background: #3a1a2e }

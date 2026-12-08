@@ -165,7 +165,11 @@ function validateExchangeDetails(budget, date) {
 
 async function secretHash(secret) {
   requireThat(typeof secret === 'string' && tokenPattern.test(secret), 400, 'Link privato non valido.');
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret));
+  return sha256(secret);
+}
+
+async function sha256(value) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
@@ -191,23 +195,38 @@ async function personalAccess(request, env, group, action) {
   const data = await request.json();
   if (action === 'redeem') {
     const hash = await secretHash(data.ticket);
-    const key = token();
+    // A retry can reissue the same cookie only when it has the original request's random key.
+    const retryKey = data.retryKey;
+    if (retryKey !== undefined) requireThat(typeof retryKey === 'string' && tokenPattern.test(retryKey),
+      400, 'Richiesta di accesso non valida.');
+    const key = retryKey === undefined ? token() : await sha256('invite-session:' + data.ticket + ':' + retryKey);
     const player = await sql(env, `UPDATE participants SET claim_key=?, personal_hash=NULL
       WHERE group_code=? AND personal_hash=? RETURNING id`, key, group.code, hash).first();
-    requireThat(player, 409, 'Questo invito è già stato usato o sostituito. Chiedine uno nuovo.');
+    const retry = !player && retryKey !== undefined &&
+      await sql(env, 'SELECT id FROM participants WHERE group_code=? AND claim_key=?', group.code, key).first();
+    requireThat(player || retry, 409, 'Questo invito è già stato usato o sostituito. Chiedine uno nuovo.');
     return nameSession(request, { ok: true }, key, group.code, group.expires_at);
   }
   const manager = await secretHash(data.manager);
   const allowed = await sql(env, 'SELECT code FROM secret_santa_groups WHERE code=? AND manager_hash=?', group.code, manager).first();
   requireThat(allowed, 403, 'Serve il link privato di gestione della lista.');
   if (action === 'members') {
-    const { results } = await sql(env, 'SELECT id, name FROM participants WHERE group_code=? ORDER BY name COLLATE NOCASE', group.code).all();
+    const { results } = await sql(env, `SELECT id, name,
+      CASE WHEN phase='done' THEN 'done' WHEN base_count>0 OR phase IN ('trigger','bonus') THEN 'playing' ELSE 'new' END AS progress,
+      CASE WHEN claim_key IS NOT NULL THEN 'active' WHEN personal_hash IS NOT NULL THEN 'reserved' ELSE 'available' END AS access
+      FROM participants WHERE group_code=? ORDER BY name COLLATE NOCASE`, group.code).all();
     return json({ members: results });
   }
+  requireThat(typeof data.id === 'string', 400, 'Scegli un partecipante.');
   const ticket = token();
   const updated = await sql(env, `UPDATE participants SET personal_hash=?, claim_key=NULL
-    WHERE group_code=? AND id=? RETURNING id`, await secretHash(ticket), group.code, data.id || '').first();
-  requireThat(updated, 404, 'Partecipante non trovato.');
+    WHERE group_code=? AND id=? AND (?=1 OR (claim_key IS NULL AND personal_hash IS NULL))
+    RETURNING id`, await secretHash(ticket), group.code, data.id, data.replace === true ? 1 : 0).first();
+  if (!updated) {
+    const member = await sql(env, 'SELECT id FROM participants WHERE group_code=? AND id=?', group.code, data.id).first();
+    requireThat(member, 404, 'Partecipante non trovato.');
+    throw new RequestError(409, 'Questo nome ha già un accesso o un invito. Conferma la sostituzione.');
+  }
   return json({ ticket });
 }
 

@@ -18,3 +18,12 @@ export function showFieldError(id, message) {
 }
 
 export const compareNames = new Intl.Collator('it', { sensitivity: 'accent' }).compare;
+
+
+let toastTimer;
+export function showToast(message) {
+  const toast = $('invite-toast');
+  clearTimeout(toastTimer);
+  toast.textContent = message;
+  toastTimer = setTimeout(() => { toast.textContent = ''; }, 2300);
+}

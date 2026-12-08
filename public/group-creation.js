@@ -1,5 +1,5 @@
 import { bindChoiceMenu } from './choice-menu.js';
-import { $, compareNames, element, showFieldError } from './dom.js?v=ordine-nomi';
+import { $, compareNames, element, showFieldError, showToast } from './dom.js?v=percorso-sito';
 import { setupPortraitEditor } from './portrait-editor.js?v=mirino-fotocamera';
 import { exclusionConflict, MIN_GROUP_SIZE, MAX_GROUP_SIZE, MAX_EXCLUSIONS, normalizeName } from './game.js?v=catalogo-mobile';
 import { setupSymbolPicker } from './symbol-picker.js?v=fate';
@@ -20,7 +20,6 @@ export function setupGroupCreation({ api, inviteUrl }) {
   const exchangePanel = $('group-exchange');
   const calendar = setupGroupCalendar(exchangeDate);
   const count = $('group-participant-count');
-  const copyStatus = $('group-copy-status');
   const fallback = $('group-copy-fallback');
   const exclusionsToggle = $('group-exclusions-toggle');
   const exclusionsPanel = $('group-exclusions');
@@ -43,7 +42,6 @@ export function setupGroupCreation({ api, inviteUrl }) {
   let editing = '';
   let rejected;
   let nextRowId = 0;
-  let toastTimer;
   let copyAttempt = 0;
   let nameScrollFrame = 0;
 
@@ -243,7 +241,7 @@ export function setupGroupCreation({ api, inviteUrl }) {
     else showPicker(false);
   }
 
-  async function copyInvitation(button, textId) {
+  async function copyInvitation(button, textId, message) {
     const attempt = ++copyAttempt;
     const value = $(textId).textContent;
     let copied = false;
@@ -266,9 +264,7 @@ export function setupGroupCreation({ api, inviteUrl }) {
       }
     }
     if (attempt !== copyAttempt || $('startup-create').hidden) return;
-    clearTimeout(toastTimer);
-    copyStatus.textContent = copied ? 'Copiato' : 'Copia il testo selezionato';
-    toastTimer = setTimeout(() => { copyStatus.textContent = ''; }, 2300);
+    showToast(copied ? message : 'Copia il testo selezionato');
   }
   function clearPortrait(id) {
     const portrait = portraits.get(id);
@@ -360,8 +356,10 @@ export function setupGroupCreation({ api, inviteUrl }) {
   function reset() {
     submission = access = null;
     $('private-invites').open = false;
-    $('manager-url').textContent = $('ticket-url').textContent = '';
-    $('copy-ticket').hidden = true;
+    $('group-progress').open = false;
+    $('manager-url').textContent = '';
+    $('ticket-url').value = '';
+    $('ticket-url').hidden = true;
     showFieldError('group-row-notice', '');
     symbolPicker.reset();
     exclusions.length = 0;
@@ -379,8 +377,6 @@ export function setupGroupCreation({ api, inviteUrl }) {
     $('group-created').hidden = true;
     showFieldError('group-create-error', '');
     copyAttempt++;
-    clearTimeout(toastTimer);
-    copyStatus.textContent = '';
     fallback.hidden = true;
   }
   function showExchange(open) {
@@ -545,33 +541,46 @@ export function setupGroupCreation({ api, inviteUrl }) {
   });
   for (const kind of ['code', 'link']) {
     const button = $('copy-group-' + kind);
-    button.addEventListener('click', () => copyInvitation(button, 'group-invite-' + kind));
+    button.addEventListener('click', () => copyInvitation(button, 'group-invite-' + kind,
+      kind === 'code' ? 'Codice copiato' : 'Link d’invito copiato'));
   }
   const memberPicker = $('access-member');
   const memberOptions = $('access-options');
-  function chooseMember(option) {
+  const issueButton = $('issue-ticket');
+  const refreshButton = $('refresh-members');
+  const progressList = $('group-progress-list');
+  const progressLabels = { new: 'Da iniziare', playing: 'In corso', done: 'Completato' };
+  const accessLabels = { available: 'Nome libero', reserved: 'Invito personale in attesa', active: 'Accesso attivo' };
+  let membersById = new Map();
+
+  function chooseMember(option, preserveTicket = false) {
     for (const item of memberOptions.children) item.setAttribute('aria-selected', String(item === option));
     memberPicker.value = option?.value || '';
     $('access-name').textContent = option?.textContent || 'Scegli un nome';
-    $('copy-ticket').hidden = true;
-    $('access-status').textContent = '';
+    if (!preserveTicket) $('ticket-url').hidden = true;
+    if (!preserveTicket) $('access-status').textContent = '';
+    issueButton.disabled = !option;
   }
   const setMemberMenu = bindChoiceMenu(memberPicker, $('access-panel'), memberOptions, chooseMember);
 
   function showCreated(code, manager, count) {
-    access = { code, manager };
+    access = { code, manager, countKnown: count != null };
     const manageUrl = new URL(inviteUrl(code, false));
     manageUrl.pathname = manageUrl.pathname.replace(/partecipa$/, 'gestisci');
     manageUrl.hash = manager;
     $('manager-url').textContent = manageUrl.href;
-    $('group-created-count').textContent = count == null ? '' : participantLabel(count);
+    $('group-created-count').textContent = count == null ? 'Caricamento partecipanti…' : participantLabel(count);
     $('group-invite-code').textContent = code;
     $('group-invite-link').textContent = inviteUrl(code, false);
     $('enter-created-group').href = inviteUrl(code);
     $('create-group').hidden = true;
     $('group-created').hidden = false;
-    $('copy-ticket').hidden = true;
+    $('ticket-url').hidden = true;
+    membersById = new Map();
     memberOptions.replaceChildren();
+    progressList.replaceChildren();
+    $('group-progress').open = false;
+    $('group-progress-status').textContent = '';
     chooseMember(null);
     setMemberMenu(false);
     memberPicker.disabled = true;
@@ -579,12 +588,29 @@ export function setupGroupCreation({ api, inviteUrl }) {
   }
   async function loadMembers() {
     const current = access;
-    if (!current) return;
-    $('issue-ticket').disabled = true;
+    if (!current || current.loadingMembers) return;
+    current.loadingMembers = true;
+    refreshButton.disabled = issueButton.disabled = memberPicker.disabled = true;
+    setMemberMenu(false);
+    const previous = memberPicker.value;
+    const progressStatus = $('group-progress-status');
+    if ($('group-progress').open) progressStatus.textContent = 'Aggiornamento…';
     try {
       const { members } = await api('group-access/members', { group: current.code, data: { manager: current.manager } });
       if (current !== access) return;
-      memberOptions.replaceChildren(...members.sort((a, b) => compareNames(a.name, b.name)).map(({ id, name }) => {
+      members.sort((a, b) => compareNames(a.name, b.name));
+      membersById = new Map(members.map(member => [member.id, member]));
+      progressList.replaceChildren(...members.map(({ name, progress, access: memberAccess }) => {
+        const row = element('li', 'group-progress-row');
+        const badge = element('span', 'group-progress-badge', progressLabels[progress]);
+        badge.dataset.progress = progress;
+        const identity = element('span', 'group-progress-name');
+        identity.append(element('strong', '', name), element('small', '', accessLabels[memberAccess]));
+        row.append(identity, badge);
+        return row;
+      }));
+      progressStatus.textContent = '';
+      memberOptions.replaceChildren(...members.map(({ id, name }) => {
         const option = element('button', 'player-choice', name);
         option.type = 'button';
         option.value = id;
@@ -592,40 +618,86 @@ export function setupGroupCreation({ api, inviteUrl }) {
         option.setAttribute('role', 'option');
         return option;
       }));
-      chooseMember(memberOptions.firstElementChild);
+      chooseMember([...memberOptions.children].find(option => option.value === previous), true);
       $('group-created-count').textContent = participantLabel(members.length);
+      current.countKnown = true;
     } catch (error) {
-      if (current === access) $('access-status').textContent = error.message;
+      if (current === access) {
+        progressStatus.textContent = 'Aggiornamento non riuscito. Riprova.';
+        if (!membersById.size) {
+          $('access-status').textContent = error.message;
+          if (!current.countKnown) $('group-created-count').textContent = 'Conteggio non disponibile';
+        }
+      }
     } finally {
-      if (current === access) $('issue-ticket').disabled = memberPicker.disabled = !memberOptions.childElementCount;
+      current.loadingMembers = false;
+      if (current === access) {
+        refreshButton.disabled = false;
+        memberPicker.disabled = !memberOptions.childElementCount;
+        issueButton.disabled = !memberPicker.value;
+      }
     }
   }
-  $('private-invites').addEventListener('toggle', () => {
-    if (!$('private-invites').open) setMemberMenu(false);
-    else if (!memberOptions.childElementCount) void loadMembers();
+
+  $('private-invites').addEventListener('toggle', event => {
+    if (event.currentTarget.open) void loadMembers();
+    else setMemberMenu(false);
   });
-  $('issue-ticket').addEventListener('click', async () => {
+  const progressPanel = $('group-progress');
+  progressPanel.addEventListener('toggle', () => { if (progressPanel.open) void loadMembers(); });
+  refreshButton.addEventListener('click', loadMembers);
+  $('ticket-url').addEventListener('focus', event => event.currentTarget.select());
+
+  issueButton.addEventListener('click', () => {
+    const member = membersById.get(memberPicker.value);
+    if (member) void issueTicket(member);
+  });
+
+  async function issueTicket(member) {
     const current = access;
-    const name = $('access-name').textContent;
-    if (!memberPicker.value) return;
-    $('issue-ticket').disabled = memberPicker.disabled = true;
-    $('copy-ticket').hidden = true;
+    issueButton.disabled = memberPicker.disabled = refreshButton.disabled = true;
+    $('ticket-url').hidden = true;
     try {
-      const { ticket } = await api('group-access/issue', { group: current.code, data: { manager: current.manager, id: memberPicker.value } });
+      const link = api('group-access/issue', {
+        group: current.code, data: { manager: current.manager, id: member.id, replace: true },
+      }).then(({ ticket }) => inviteUrl(current.code, false) + '#invito=' + ticket);
+      // Start the clipboard write within the tap and supply the link when the request returns.
+      const copy = (async () => {
+        try {
+          if (navigator.clipboard?.write && typeof ClipboardItem === 'function') {
+            await navigator.clipboard.write([new ClipboardItem({
+              'text/plain': link.then(url => new Blob([url], { type: 'text/plain' })),
+            })]);
+          } else {
+            await navigator.clipboard.writeText(await link);
+          }
+          return true;
+        } catch { return false; }
+      })();
+      const url = await link;
+      const copied = await copy;
       if (current !== access) return;
-      $('ticket-url').textContent = inviteUrl(current.code, false) + '#invito=' + ticket;
-      $('copy-ticket').hidden = false;
-      $('access-status').textContent = 'Invito pronto per ' + name + '.';
+      const field = $('ticket-url');
+      field.value = url;
+      field.hidden = copied;
+      $('access-status').textContent = copied ? '' : 'Invito pronto per ' + member.name + '. Seleziona il link per copiarlo.';
+      if (copied) showToast('Invito personale copiato');
+      await loadMembers();
     } catch (error) {
+      if (current !== access) return;
+      if (error.status === 409) await loadMembers();
       if (current === access) $('access-status').textContent = error.message;
-    } finally { if (current === access) memberPicker.disabled = $('issue-ticket').disabled = false; }
-  });
-  for (const [button, value] of [['copy-manager', 'manager-url'], ['copy-ticket', 'ticket-url']]) {
-    $(button).addEventListener('click', () => copyInvitation($(button), value));
+    } finally {
+      if (current === access) {
+        memberPicker.disabled = refreshButton.disabled = false;
+        issueButton.disabled = !memberPicker.value;
+      }
+    }
   }
+  $('copy-manager').addEventListener('click', event => copyInvitation(event.currentTarget, 'manager-url', 'Link di gestione copiato'));
   return { reset, manage(code, manager) {
     reset();
     showCreated(code, manager);
-    $('private-invites').open = true;
+    void loadMembers();
   } };
 }

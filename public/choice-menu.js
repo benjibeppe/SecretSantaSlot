@@ -1,5 +1,5 @@
 export function bindChoiceMenu(trigger, panel, options, choose) {
-  function setOpen(open, focus = false) {
+  function setOpen(open, focus = false, fromEnd = false) {
     panel.hidden = !open;
     trigger.setAttribute('aria-expanded', String(open));
     if (!open) return;
@@ -13,7 +13,8 @@ export function bindChoiceMenu(trigger, panel, options, choose) {
     panel.classList.toggle('opens-up', opensUp);
     panel.style.setProperty('--player-choices-height', Math.max(50, opensUp ? above : below) + 'px');
     if (focus) {
-      const current = options.querySelector('[aria-selected="true"]');
+      const current = options.querySelector('[aria-selected="true"]') ||
+        (fromEnd ? options.lastElementChild : options.firstElementChild);
       if (current) {
         options.scrollTop = current.offsetTop - (options.clientHeight - current.offsetHeight) / 2;
         current.focus({ preventScroll: true });
@@ -25,7 +26,7 @@ export function bindChoiceMenu(trigger, panel, options, choose) {
   trigger.addEventListener('keydown', event => {
     if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
     event.preventDefault();
-    setOpen(true, true);
+    setOpen(true, true, event.key === 'ArrowUp');
   });
   options.addEventListener('click', event => {
     const option = event.target.closest('button');

@@ -163,37 +163,59 @@
               <path d="M8 4.5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-13a2 2 0 0 0-2-2h-2M8 11h8m-8 4h6"/>
             </svg>
           </button>
-          <label for="copy-group-link">Link d’invito</label>
-          <button id="copy-group-link" class="group-copy-field" type="button" aria-label="Copia il link d’invito" aria-describedby="group-invite-link">
-            <span id="group-invite-link"></span>
+          <button id="copy-group-link" class="startup-go startup-secondary group-copy-field" type="button" aria-label="Copia il link d’invito">
+            <span>Invito per il gruppo</span>
             <svg class="group-copy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="8" y="2.5" width="8" height="4" rx="1"/>
               <path d="M8 4.5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-13a2 2 0 0 0-2-2h-2M8 11h8m-8 4h6"/>
             </svg>
           </button>
-          <details id="private-invites">
+          <span id="group-invite-link" hidden></span>
+          <button type="button" id="copy-manager" class="startup-go startup-secondary group-copy-field" aria-label="Copia il link di gestione">
+            <span>Gestione del gruppo · Solo per te</span>
+            <svg class="group-copy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="8" y="2.5" width="8" height="4" rx="1"/>
+              <path d="M8 4.5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-13a2 2 0 0 0-2-2h-2M8 11h8m-8 4h6"/>
+            </svg>
+          </button>
+          <span id="manager-url" hidden></span>
+          <details id="private-invites" class="management-section">
             <summary>Accessi personali</summary>
-            <p>Conserva questo link solo per te. Ti permette di riservare un nome o recuperare una partita.</p>
-            <button type="button" id="copy-manager" class="startup-go startup-secondary">Copia il link di gestione</button>
-            <span id="manager-url" hidden></span>
-            <label id="access-label" for="access-member">Partecipante</label>
-            <div class="player-picker-wrap">
-              <button id="access-member" class="player-picker" type="button" aria-haspopup="listbox"
-                aria-labelledby="access-label access-name" aria-expanded="false" aria-controls="access-options" disabled>
-                <span id="access-name">Scegli un nome</span>
-              </button>
-              <div id="access-panel" class="player-choices-panel" hidden>
-                <div id="access-options" class="player-choices" role="listbox" aria-labelledby="access-label"></div>
+            <div class="management-content">
+              <p>Con il link di gruppo ognuno sceglie il proprio nome. L’invito personale apre direttamente la partita di chi selezioni qui: invialo solo a quella persona.</p>
+              <label id="access-label" for="access-member">Partecipante</label>
+              <div class="player-picker-wrap">
+                <button id="access-member" class="player-picker" type="button" aria-haspopup="listbox"
+                  aria-labelledby="access-label access-name" aria-expanded="false" aria-controls="access-options" disabled>
+                  <span id="access-name">Scegli un nome</span>
+                </button>
+                <div id="access-panel" class="player-choices-panel" hidden>
+                  <div id="access-options" class="player-choices" role="listbox" aria-labelledby="access-label"></div>
+                </div>
               </div>
+              <button type="button" id="issue-ticket" class="startup-go" disabled>Genera invito personale</button>
+              <p>Un nuovo invito sostituisce quello precedente e revoca l’eventuale accesso attivo.</p>
+              <input id="ticket-url" type="text" aria-label="Link d’invito personale da copiare" readonly hidden>
+              <p id="access-status" role="status"></p>
             </div>
-            <button type="button" id="issue-ticket" class="startup-go startup-secondary">Genera invito personale</button>
-            <p>L’invito sostituisce l’accesso precedente. Invialo solo alla persona scelta.</p>
-            <button type="button" id="copy-ticket" class="startup-go" hidden>Copia invito personale</button>
-            <span id="ticket-url" hidden></span>
-            <p id="access-status" role="status"></p>
+          </details>
+          <details id="group-progress" class="management-section">
+            <summary>Avanzamento</summary>
+            <div class="management-content">
+              <div class="group-progress-tools">
+                <button type="button" id="refresh-members" class="refresh-progress">
+                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
+                    stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M20 5v5h-5M4 19v-5h5m-4.2-4A7.5 7.5 0 0 1 17.5 6L20 10M4 14l2.5 4a7.5 7.5 0 0 0 12.7-4"/>
+                  </svg>
+                  Aggiorna
+                </button>
+              </div>
+              <ul id="group-progress-list" class="group-progress-list"></ul>
+              <p id="group-progress-status" role="status"></p>
+            </div>
           </details>
           <input id="group-copy-fallback" class="group-copy-fallback" type="text" aria-label="Testo da copiare" readonly hidden>
-          <p id="group-copy-status" class="group-copy-toast" role="status" aria-atomic="true"></p>
           <a id="enter-created-group" class="startup-go" href="{{site_base}}/partecipa">Partecipa</a>
         </div>
         <div class="menu-footer">

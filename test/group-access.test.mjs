@@ -28,29 +28,43 @@ test('due invii concorrenti restituiscono lo stesso gruppo e sorteggio', async t
 });
 
 test('solo il creatore può riservare e recuperare un nome senza cambiare il regalo', async t => {
-  const { request } = setup(t);
+  const { request, database } = setup(t);
   const manager = 'a'.repeat(64);
   const { code } = await (await request('groups', { names }, { 'idempotency-key': manager })).json();
   const api = (path, data, headers) => request(path + '?gruppo=' + code, data, headers);
   const members = await (await api('group-access/members', { manager })).json();
   const { id, name } = members.members[0];
-  const issue = async () => (await (await api('group-access/issue', { manager, id })).json()).ticket;
+  const progress = async () => (await (await api('group-access/members', { manager })).json()).members.find(member => member.id === id);
+  assert.deepEqual(await progress(), { id, name, access: 'available', progress: 'new' });
+  const issue = async (replace = false) => (await (await api('group-access/issue', { manager, id, replace })).json()).ticket;
   assert.equal((await api('group-access/issue', { manager: 'b'.repeat(64), id })).status, 403);
   const ticket = await issue();
+  assert.equal((await progress()).access, 'reserved');
+  assert.equal((await api('group-access/issue', { manager, id })).status, 409);
   const opts = await api('game/options');
   assert.ok(!(await opts.json()).names.includes(name));
   const cookie = opts.headers.get('set-cookie').split(';')[0];
   assert.equal((await api('game/identify', { name }, { cookie })).status, 409);
-  const redeem = async ticket => (await api('group-access/redeem', { ticket })).headers.get('set-cookie').split(';')[0];
-  const original = await redeem(ticket);
-  assert.equal((await api('group-access/redeem', { ticket })).status, 409);
+  const retryKey = 'c'.repeat(64);
+  const redeem = (ticket, key = retryKey) => api('group-access/redeem', { ticket, retryKey: key });
+  const session = response => response.headers.get('set-cookie').split(';')[0];
+  const lostResponse = await redeem(ticket);
+  const original = session(await redeem(ticket));
+  assert.equal(original, session(lostResponse));
+  assert.equal((await redeem(ticket, 'd'.repeat(64))).status, 409);
+  assert.equal((await progress()).access, 'active');
+  assert.equal((await api('group-access/issue', { manager, id })).status, 409);
   await api('game/spin', { phase: 'base', number: 1 }, { cookie: original });
-  const second = await issue();
+  assert.equal((await progress()).progress, 'playing');
+  const second = await issue(true);
+  assert.equal((await redeem(ticket)).status, 409);
   assert.equal((await api('game', null, { cookie: original })).status, 401);
-  const restored = await redeem(second);
+  const restored = session(await redeem(second));
   const state = await (await api('game', null, { cookie: restored })).json();
   assert.equal(state.name, name);
   assert.equal(state.baseCount, 1);
+  database.prepare("UPDATE participants SET phase='done' WHERE id=?").run(id);
+  assert.deepEqual(await progress(), { id, name, progress: 'done', access: 'active' });
 });
 
 test('limiti di creazione controllati sul server', async t => {

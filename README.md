@@ -9,6 +9,14 @@ Organizza lo scambio di regali tra amici e scopri il tuo destinatario giocando a
 3. Ogni amico sceglie il proprio nome e gira i rulli. Tre Babbi Natale aprono il bonus entro 20 giri. Nel bonus, entro 10 giri, si allineano i tre simboli del destinatario. Sul computer puoi usare la barra spaziatrice sia per girare sia per fermare i rulli.
 4. Il sorteggio avviene sul server alla creazione del gruppo. Ognuno fa e riceve un solo regalo, nel rispetto delle esclusioni. Se la combinazione è impossibile, il sito chiede di rivederle. **Rigioca** ripete la partita con lo stesso risultato.
 
+## Diagramma del programma
+
+Il flusso mostra come si crea un gruppo, dove viene fatto il sorteggio e come ogni partecipante scopre il destinatario.
+
+![Flusso di Secret Santa Slot: creazione del gruppo, sorteggio, invito e partita](docs/secret-santa-slot.svg)
+
+[Versione HTML del diagramma](docs/secret-santa-slot.html)
+
 ## Avvio locale
 
 Usa **Node.js 24**. Il progetto usa i moduli integrati di Node, incluso SQLite, e non richiede un’installazione di dipendenze.

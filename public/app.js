@@ -1,4 +1,4 @@
-import { $, compareNames, element, routePath, showFieldError, sitePath } from './dom.js?v=percorso-sito';
+import { $, compareNames, element, routePath, showFieldError, showToast, sitePath } from './dom.js?v=percorso-sito';
 import { paintSymbol, symbolCatalog } from './symbol-catalog.js?v=fate';
 import { mountStartupReels, animateStartup } from './startup.js';
 import { rollReel } from './reels.js';
@@ -1233,6 +1233,19 @@ async function finishStartup(loader, signal) {
   if (game.phase === 'identify' && !playerPicker.disabled) playerPicker.focus({ preventScroll: true });
 }
 
+const inviteRetryKeys = new Map();
+function inviteRetryKey(code) {
+  const storageKey = 'invite-retry-' + code;
+  let key = inviteRetryKeys.get(code);
+  try { key ||= sessionStorage.getItem(storageKey); } catch { /* Storage is optional. */ }
+  if (!key || !/^[a-f0-9]{64}$/.test(key)) {
+    key = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+  inviteRetryKeys.set(code, key);
+  try { sessionStorage.setItem(storageKey, key); } catch { /* In-memory retries still work. */ }
+  return key;
+}
+
 function openSlot() {
   const loader = $('startup');
   const header = document.querySelector('.top');
@@ -1240,7 +1253,6 @@ function openSlot() {
   const joinSubmit = $('group-join-submit');
   let creation;
   let creationLoad;
-  let inviteToastTimer;
   function loadCreation() {
     creationLoad ??= import('./group-creation.js?v=fate').then(({ setupGroupCreation }) => {
       creation = setupGroupCreation({ api, inviteUrl: (code, preview) => startupUrl('/partecipa', code, preview) });
@@ -1342,13 +1354,9 @@ function openSlot() {
       const current = navigation.signal;
       copy.then(copied => {
         if (current.aborted) return;
-        const toast = $('invite-toast');
-        clearTimeout(inviteToastTimer);
         if (copied) {
-          toast.textContent = 'Link d’invito copiato';
-          inviteToastTimer = setTimeout(() => { toast.textContent = ''; }, 2300);
+          showToast('Link d’invito copiato');
         } else {
-          toast.textContent = '';
           $('join-copy-note').hidden = false;
           const fallback = $('join-copy-fallback');
           fallback.value = invite;
@@ -1391,7 +1399,8 @@ function openSlot() {
         throw new Error('Il codice deve corrispondere al tuo invito personale.');
       }
       if (ticket) {
-        await api('group-access/redeem', { data: { ticket }, group: code, signal });
+        await api('group-access/redeem', { data: { ticket, retryKey: inviteRetryKey(code) }, group: code, signal: timedSignal(12000, signal) });
+        if (signal.aborted) return;
       }
       if (ticket) history.replaceState(null, '', startupUrl('/partecipa', code));
       const options = await api('game/options', { player: false, group: code, signal: timedSignal(12000, signal) });
