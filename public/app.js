@@ -1,6 +1,6 @@
 import { $, compareNames, element, routePath, showFieldError, sitePath } from './dom.js?v=percorso-sito';
 import { paintSymbol, symbolCatalog } from './symbol-catalog.js?v=nasha-30';
-import { setupGroupCreation } from './group-creation.js?v=cestino-touch';
+import { setupGroupCreation } from './group-creation.js?v=font-creazione';
 import {
   CREDITS, creditBalance, BONUS_FILLER, BONUS_SYMBOL, REELS, PAYOUT_LINES, bonusPool, classicSymbolIds, randomInt, randomPlan, replaySpin, resultFor, reelGrid,
 } from './game.js?v=catalogo-mobile';
@@ -402,12 +402,12 @@ const bonusInstruction = 'Trova tre simboli Babbo Natale per sbloccare il Bonus.
 const labels = {
   identify: ['', ''],
   loading: ['Apertura della slot…', ''],
-  waiting: ['L’estrazione non è ancora aperta.', 'AGGIORNA'],
+  waiting: ['L’estrazione non è ancora aperta.', 'Aggiorna'],
   base: [bonusInstruction, 'SPIN'],
-  trigger: ['Tre Babbi Natale! Hai sbloccato il Bonus.', 'ENTRA NEL BONUS'],
+  trigger: ['Tre Babbi Natale! Hai sbloccato il Bonus.', 'Entra nel Bonus'],
   bonus: ['Trova tre facce uguali per scoprire il tuo Secret Santa.', 'SPIN'],
   done: ['Tieni il nome per te.', ''],
-  failed: ['La slot non è disponibile.', 'RIPROVA'],
+  failed: ['La slot non è disponibile.', 'Riprova'],
 };
 
 function showReceipt() {

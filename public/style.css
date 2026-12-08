@@ -122,11 +122,14 @@ body:has(#startup[hidden]):has(.game-layout:not([hidden]) .cabinet.bonus) .bonus
 .startup-go {
   min-height: 46px; width: 100%; padding: 10px; border: 1px solid #ffe6aa; border-radius: 8px;
   color: #301324; background: linear-gradient(#ffe3a2, #edb464); box-shadow: 0 3px 0 #9c542f, 0 0 24px #e69b4c42;
-  font-size: .83rem; font-weight: 900; letter-spacing: .13em;
+  font: 700 1.12rem/1.15 var(--serif); letter-spacing: .015em;
   display: grid; place-items: center; text-align: center;
 }
 .startup-go:disabled { opacity: .65 }
-#group-create-submit { display: flex; justify-content: center; align-items: center; gap: .55rem }
+#group-create-submit {
+  display: flex; justify-content: center; align-items: center; gap: .55rem;
+  font: 700 1.17rem/1.15 var(--serif); letter-spacing: .015em;
+}
 .group-submit-dots { display: none; flex: none; gap: .18rem; align-items: center }
 #create-group[aria-busy="true"] .group-submit-dots { display: inline-flex }
 .group-submit-dots i {
@@ -165,14 +168,15 @@ body:has(#startup[hidden]):has(.game-layout:not([hidden]) .cabinet.bonus) .bonus
 }
 .group-exclusion-section { margin: .35rem 0 .45rem; padding-top: .9rem; border-top: 1px solid #dfa96557 }
 .group-section-toggle {
-  position: relative; padding-inline: 38px; color: #ffe4ae; border-color: #ce9c72;
+  position: relative; padding-inline: clamp(1.05rem, 8cqi, 2.375rem); color: #ffe4ae; border-color: #ce9c72;
+  font: 700 clamp(.96rem, 5.2cqi, 1.14rem)/1.16 var(--serif); letter-spacing: 0;
   background: linear-gradient(#50334d, #342035); box-shadow: 0 2px 0 #8e614e, inset 0 1px #ffdb9a38;
 }
 .group-section-toggle:hover, .group-section-toggle[aria-expanded="true"] {
   background: linear-gradient(#65405d, #42273f);
 }
 .group-section-toggle::after {
-  content: ''; position: absolute; right: 18px; width: 7px; height: 7px;
+  content: ''; position: absolute; right: clamp(.65rem, 4cqi, 1.125rem); width: 7px; height: 7px;
   border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg);
 }
 .group-section-toggle[aria-expanded="true"]::after { transform: translateY(2px) rotate(225deg) }
@@ -186,7 +190,8 @@ body:has(#startup[hidden]):has(.game-layout:not([hidden]) .cabinet.bonus) .bonus
 .exclusion-done {
   justify-self: end; display: inline-flex; align-items: center; gap: .45rem;
   min-height: 44px; padding: 0 .95rem; border: 1px solid #e1b478; border-radius: 8px;
-  color: var(--gold-light); background: linear-gradient(#643047, #3e172b); font-size: .9rem; font-weight: 750;
+  color: var(--gold-light); background: linear-gradient(#643047, #3e172b);
+  font: 700 1rem/1.15 var(--serif); letter-spacing: .015em;
 }
 .exclusion-done:hover { background: linear-gradient(#7a3850, #4f2035) }
 .exclusion-done svg { width: 17px; height: 17px }
@@ -293,7 +298,7 @@ body:has(#startup[hidden]):has(.game-layout:not([hidden]) .cabinet.bonus) .bonus
   justify-content: center; text-align: center;
 }
 #portrait-sharing[hidden] + #portrait-source { margin-block-start: .35rem }
-.portrait-dialog .startup-go { padding-inline: .5rem; letter-spacing: .03em }
+.portrait-dialog .startup-go { padding-inline: .5rem }
 #portrait-capture {
   position: relative; overflow: hidden; border-radius: 14px; background: #160f18;
   border: 1px solid #edc88780;
@@ -446,7 +451,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   min-width: 108px; min-height: 44px; padding: 0 16px; border: 1px solid #fff7cf; border-radius: 100px;
   background: linear-gradient(#fffcef 0%, #fff0b2 33%, #ffd16b 100%);
   box-shadow: inset 0 1px 0 #fff, inset 0 0 0 2px #fff7ce99, 0 3px 0 #be7938, 0 0 19px #ffc85f99;
-  color: #311a29; font: 800 1rem/1 var(--sans); opacity: 1;
+  color: #311a29; font: 700 1.1rem/1 var(--serif); letter-spacing: .015em; opacity: 1;
 }
 .replay-link:hover:not(:disabled) { background: linear-gradient(#fffef8, #fff4c4 33%, #ffdf86) }
 .replay-link:active:not(:disabled) { transform: translateY(2px) }
@@ -852,6 +857,7 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
 }
 .play, .button { border: 1px solid #fff0ba; border-radius: 9px; color: #351521; background: linear-gradient(#ffdf9c,#edae57); box-shadow: 0 4px 0 #8e4a2d, 0 6px 17px #190914a0, inset 0 0 0 2px #ffefb138; padding: 11px 22px; font-weight: 850; transition: transform .12s,filter .12s }
 .play { display: flex; width: min(100%, 290px); min-height: 51px; margin: 0 auto; align-items: center; justify-content: center; gap: 10px; letter-spacing: .125em; font-size: .87rem }
+.play:not(.spin-button) { font: 700 1.17rem/1.15 var(--serif); letter-spacing: .015em }
 .play:hover:not(:disabled), .button:hover:not(:disabled) { filter: brightness(1.12) }
 .play:active:not(:disabled), .button:active:not(:disabled) { transform: translateY(3px) }
 .play:disabled, .button:disabled { opacity: .57 }
@@ -1092,7 +1098,7 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
 .admin h1 { font: bold clamp(2.4rem, 7vw, 5rem)/1 var(--serif); margin: 12px 0 22px }
 .admin-card { background: #2f1728ef; border: 1px solid #b785575b; border-radius: 12px; padding: 20px; margin: 16px 0 }
 .admin-card h2 { font: bold 1.6rem/1.1 var(--serif); margin-top: 0 }
-.button { display: inline-block; font-size: .9rem; text-align: center }
+.button { display: inline-block; font: 700 1rem/1.15 var(--serif); letter-spacing: .015em; text-align: center }
 .secondary { background: #58213a; color: var(--cream); box-shadow: none; border-color: #be8f5c }
 .admin-form { display: flex; flex-wrap: wrap; align-items: end; gap: 13px; margin: 12px 0 }
 .admin-form label { display: grid; gap: 4px; font-size: .88rem; color: var(--muted); flex: 1; min-width: min(100%, 165px) }
@@ -1187,6 +1193,8 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
   font-variant-numeric: tabular-nums;
 }
 
+#group-symbol-summary { font-weight: 650 }
+
 #group-symbol-panel {
   display: grid;
   gap: .6rem;
@@ -1241,8 +1249,7 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
   margin: 0;
   min-width: 7rem;
   padding-inline: .5rem;
-  font-size: .82rem;
-  letter-spacing: .025em;
+  font-size: 1rem;
 }
 
 #group-symbol-use-pack[aria-disabled="true"] {

@@ -461,7 +461,7 @@ export function setupGroupCreation({ api, inviteUrl }) {
     const symbolIds = symbolPicker.selection();
     if (!symbolIds) return;
     submit.disabled = true;
-    submitLabel.textContent = 'CREAZIONE IN CORSO';
+    submitLabel.textContent = 'Creazione in corso';
     createForm.setAttribute('aria-busy', 'true');
     showFieldError('group-create-error', '');
     try {
@@ -492,7 +492,7 @@ export function setupGroupCreation({ api, inviteUrl }) {
       showFieldError('group-create-error', error.message || 'Impossibile creare la lista. Riprova.');
     } finally {
       submit.disabled = false;
-      submitLabel.textContent = 'CREA LA LISTA';
+      submitLabel.textContent = 'Crea la lista';
       createForm.removeAttribute('aria-busy');
     }
   });

@@ -7,8 +7,8 @@
   <meta name="description" content="Fai girare la slot e scopri a chi portare un regalo.">
   <title>Secret Santa Slot</title>
   <link rel="icon" href="{{site_base}}/favicon.svg?v=cappello-grande" type="image/svg+xml">
-  <link rel="stylesheet" href="{{site_base}}/style.css?v=cestino-touch">
-  <script type="module" src="{{site_base}}/app.js?v=cestino-touch"></script>
+  <link rel="stylesheet" href="{{site_base}}/style.css?v=font-pulsanti">
+  <script type="module" src="{{site_base}}/app.js?v=font-pulsanti"></script>
 </head>
 <body>
   <div class="bonus-atmosphere" aria-hidden="true"></div>
@@ -25,10 +25,10 @@
       </div>
       <div class="startup-console" id="startup-console" hidden>
         <nav id="startup-home" class="startup-actions" aria-label="Secret Santa" hidden>
-          <a id="open-create" class="startup-go" href="{{site_base}}/crea">CREA UN SECRET SANTA</a>
-          <a id="open-join" class="startup-go startup-secondary" href="{{site_base}}/partecipa">HAI GIÀ UN CODICE?</a>
+          <a id="open-create" class="startup-go" href="{{site_base}}/crea">Crea un Secret Santa</a>
+          <a id="open-join" class="startup-go startup-secondary" href="{{site_base}}/partecipa">Hai già un codice?</a>
         </nav>
-        <button id="startup-go" class="startup-go" type="button" hidden>AVVIA</button>
+        <button id="startup-go" class="startup-go" type="button" hidden>Avvia</button>
         <div id="startup-loading" hidden>
           <div class="startup-copy"><span>Caricamento della slot</span><strong id="startup-percent" aria-hidden="true">0%</strong></div>
           <div class="startup-progress" id="startup-progress" role="progressbar" aria-label="Caricamento della slot" aria-valuenow="0">
@@ -145,7 +145,7 @@
           </section>
           <p id="group-create-error" class="group-error" role="status" hidden></p>
           <button id="group-create-submit" class="startup-go" type="submit">
-            <span id="group-create-label">CREA LA LISTA</span>
+            <span id="group-create-label">Crea la lista</span>
             <span class="group-submit-dots" aria-hidden="true"><i></i><i></i><i></i></span>
           </button>
         </form>
@@ -170,7 +170,7 @@
           </button>
           <input id="group-copy-fallback" class="group-copy-fallback" type="text" aria-label="Testo da copiare" readonly hidden>
           <p id="group-copy-status" class="group-copy-toast" role="status" aria-atomic="true"></p>
-          <a id="enter-created-group" class="startup-go startup-secondary" href="{{site_base}}/partecipa">PARTECIPA</a>
+          <a id="enter-created-group" class="startup-go startup-secondary" href="{{site_base}}/partecipa">Partecipa</a>
         </div>
         <div class="menu-footer">
           <button type="button" class="menu-link">Menu</button>
@@ -183,7 +183,7 @@
           <input id="group-join-code" name="codice" type="text" placeholder="Inserisci il codice"
             autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="group-join-error">
           <p id="group-join-error" class="group-error" role="status" hidden></p>
-          <button id="group-join-submit" class="startup-go" type="submit">AVVIA</button>
+          <button id="group-join-submit" class="startup-go" type="submit">Avvia</button>
         </form>
         <div class="menu-footer">
           <button type="button" class="menu-link">Menu</button>
@@ -270,7 +270,7 @@
                   </div>
                 </div>
                 <p id="player-name-error" class="identify-error" hidden>Scegli il tuo nome per iniziare a giocare.</p>
-                <button class="play" id="identify-submit" type="submit">INIZIA A GIOCARE</button>
+                <button class="play" id="identify-submit" type="submit">Inizia a giocare</button>
               </form>
               <div class="play-area">
                 <button id="play" class="play" type="button" hidden>
