@@ -4,7 +4,15 @@
 
 Organizza lo scambio di regali tra amici e scopri il tuo destinatario giocando a una slot natalizia.
 
-![La slot classica con simboli illustrati e la slot Bonus con tre ritratti fittizi](public/anteprima.jpg)
+## Schermate
+
+### Slot classica
+
+[![Slot classica con tre rulli, simboli illustrati e pulsante Spin](docs/slot-classica.png)](docs/slot-classica.png)
+
+### Slot Bonus
+
+[![Slot Bonus con tre ritratti fittizi e cornice innevata](docs/slot-bonus.png)](docs/slot-bonus.png)
 
 ## Come si gioca
 
