@@ -1,6 +1,8 @@
 # Secret Santa Slot
 
-Organizza lo scambio di regali tra amici e scopri il tuo destinatario giocando a una slot natalizia. [Apri il sito](https://secret-santa-slot.satinycabin128.chatgpt.site/secretsantaslot)
+**Gioca su [pesji.com/secretsantaslot](https://www.pesji.com/secretsantaslot).**
+
+Organizza lo scambio di regali tra amici e scopri il tuo destinatario giocando a una slot natalizia.
 
 ## Come si gioca
 
