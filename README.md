@@ -1,6 +1,6 @@
 # Secret Santa Slot
 
-**Gioca su [pesji.com/secretsantaslot](https://www.pesji.com/secretsantaslot).**
+**Gioca su [www.pesji.com/secretsantaslot](https://www.pesji.com/secretsantaslot).**
 
 Organizza lo scambio di regali tra amici e scopri il tuo destinatario giocando a una slot natalizia.
 
