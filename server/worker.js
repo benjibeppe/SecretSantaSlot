@@ -17,7 +17,7 @@ const photoTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/avif
 const MiB = 1024 * 1024;
 const groupPhotoLimit = 12 * MiB;
 const groupPhotoBatchSize = 6;
-const portraitPhases = new Set(['trigger', 'bonus', 'done']);
+const portraitPhases = new Set(['base', 'trigger', 'bonus', 'done']);
 const json = (body, status = 200) =>
   Response.json(body, { status, headers });
 
@@ -289,10 +289,14 @@ async function createGroup(request, env) {
       const match = /^photo-(0|[1-9]\d*)$/.exec(field);
       const player = match && players[Number(match[1])];
       requireThat(player && !uploadedFields.has(field) && file instanceof File
-        && file.type === 'image/jpeg' && file.size > 3 && file.size <= 512 * 1024,
+        && ['image/jpeg', 'image/webp'].includes(file.type) && file.size > 3 && file.size <= 512 * 1024,
       400, 'Una foto non è valida. Riapri il ritaglio e confermala di nuovo.');
-      const prefix = new Uint8Array(await file.slice(0, 3).arrayBuffer());
-      requireThat(prefix[0] === 255 && prefix[1] === 216 && prefix[2] === 255, 400, 'Ritaglia di nuovo la foto in formato JPG.');
+      const prefix = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+      const valid = file.type === 'image/jpeg'
+        ? prefix[0] === 255 && prefix[1] === 216 && prefix[2] === 255
+        : new TextDecoder().decode(prefix.subarray(0, 4)) === 'RIFF'
+          && ['WEBPVP8 ', 'WEBPVP8L', 'WEBPVP8X'].includes(new TextDecoder().decode(prefix.subarray(8)));
+      requireThat(valid, 400, 'Riapri il ritaglio e conferma di nuovo la foto.');
       total += file.size;
       uploadedFields.add(field);
       uploads.push({ player, file });
@@ -418,7 +422,7 @@ async function playerOptions(request, env, group) {
   if (group) {
     const { code, expires_at: expiresAt } = group;
     const { results } = await sql(env, 'SELECT name FROM participants WHERE group_code=? AND claim_key IS NULL AND personal_hash IS NULL ORDER BY name COLLATE NOCASE', code).all();
-    const options = { testing: false, names: results.map(row => row.name) };
+    const options = { testing: false, names: results.map(row => row.name), symbolIds: groupSymbolIds(group) };
     return tokenPattern.test(playerKey(request, code) || '') ? json(options) : nameSession(request, options, token(), code, expiresAt);
   }
   const event = await selectEvent(env);
@@ -650,16 +654,28 @@ async function removeGroupPortrait(request, env) {
 }
 
 async function photo(request, env, id, code) {
+  let photoKey;
   if (code) {
-    const player = await playerFor(request, env, code);
-    requireThat(player.id !== id && portraitPhases.has(player.phase), 404, 'Foto non disponibile.');
-  } else if (playerKey(request)) {
-    await playerFor(request, env);
-    requireThat((await selectEvent(env)).opened, 404, 'Foto non disponibile.');
-  } else requireOrganizer(request, env);
-  const row = await sql(env, 'SELECT photo_key FROM participants WHERE id=? AND group_code IS ?', id, code || null).first();
-  requireThat(row?.photo_key, 404, 'Foto non disponibile.');
-  const object = await env.BUCKET.get(row.photo_key);
+    const key = playerKey(request, code);
+    requireThat(tokenPattern.test(key || ''), 401, 'Inserisci il tuo nome per giocare.');
+    const row = await sql(env, `SELECT player.phase, portrait.photo_key
+      FROM participants AS player
+      LEFT JOIN participants AS portrait
+        ON portrait.id=? AND portrait.group_code=player.group_code AND portrait.id<>player.id
+      WHERE player.group_code=? AND player.claim_key=?`, id, code, key).first();
+    requireThat(row, 401, 'Inserisci il tuo nome per giocare.');
+    requireThat(portraitPhases.has(row.phase), 404, 'Foto non disponibile.');
+    photoKey = row.photo_key;
+  } else {
+    if (playerKey(request)) {
+      await playerFor(request, env);
+      requireThat((await selectEvent(env)).opened, 404, 'Foto non disponibile.');
+    } else requireOrganizer(request, env);
+    const row = await sql(env, 'SELECT photo_key FROM participants WHERE id=? AND group_code IS NULL', id).first();
+    photoKey = row?.photo_key;
+  }
+  requireThat(photoKey, 404, 'Foto non disponibile.');
+  const object = await env.BUCKET.get(photoKey);
   requireThat(object, 404, 'Foto non disponibile.');
   const type = object.httpMetadata?.contentType;
   requireThat(photoTypes.has(type), 404, 'Formato non disponibile.');
@@ -770,6 +786,9 @@ export default {
     const siteBase = url.pathname === secretSantaPath || url.pathname.startsWith(secretSantaPath + '/')
       ? secretSantaPath
       : '';
+    if (!siteBase && (url.hostname === 'www.pesji.com' || url.hostname === 'pesji.com')) {
+      return new Response(null, { status: 404, headers });
+    }
     url.pathname = url.pathname.slice(siteBase.length) || '/';
     if (context?.waitUntil && request.method === 'GET' && url.pathname === '/') {
       const now = Date.now();

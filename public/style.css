@@ -6,6 +6,8 @@
   --gold: #f0c77b;
   --gold-light: #ffe2a1;
   --gold-dark: #96602c;
+  --scroll-thumb: #b68b65;
+  --scroll-track: #2b1627;
   --wine: #761c36;
   --serif: Georgia, 'Times New Roman', serif;
   --sans: ui-sans-serif, system-ui, -apple-system, sans-serif;
@@ -15,6 +17,18 @@
 }
 *, *::before, *::after { box-sizing: border-box }
 body { margin: 0; min-height: 100svh; display: flex; flex-direction: column; isolation: isolate; background: radial-gradient(ellipse at 50% 30%, #37182d, #170e15 73%) }
+* { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) var(--scroll-track) }
+body:has(#startup[hidden]):has(.game-layout:not([hidden]) .cabinet.bonus) {
+  --scroll-thumb: #91b9ce;
+  --scroll-track: #18203a;
+}
+@supports not (scrollbar-color: red blue) {
+  ::-webkit-scrollbar { width: 9px; height: 9px }
+  ::-webkit-scrollbar-track { background: var(--scroll-track); border-radius: 999px }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scroll-thumb); border: 2px solid var(--scroll-track); border-radius: 999px;
+  }
+}
 [hidden] { display: none !important }
 .bonus-atmosphere {
   position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; visibility: hidden; opacity: 0;
@@ -275,7 +289,6 @@ body:has(#startup[hidden]):has(.game-layout:not([hidden]) .cabinet.bonus) .bonus
 .portrait-dialog {
   width: min(460px, calc(100% - 24px)); max-height: calc(100svh - 22px); margin: auto;
   padding: clamp(13px, 3.5vw, 21px); overflow: auto; overscroll-behavior: contain;
-  scrollbar-width: thin; scrollbar-color: #bf946b #281324;
   color: var(--cream); border: 1px solid #d5a666; border-radius: 18px;
   background: radial-gradient(ellipse at top, #57273c, #271324 75%);
   box-shadow: 0 16px 75px #100511bd;
@@ -749,6 +762,7 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
   box-shadow: inset 0 0 0 2px #95d5fa43, inset 0 0 16px #222c6080;
 }
 .cabinet.bonus .reel.spinning .reel-track { height: 200% }
+.reel.spinning .slot-tile .illustration { filter: none }
 .reel.hesitating .reel-track { filter: blur(.25px) }
 .bonus-suspense .reel:nth-child(-n + 2)::after {
   box-shadow: inset 0 0 0 2px #ffd78b, inset 0 0 18px #ffa344a8;
@@ -832,6 +846,12 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
   filter: brightness(1.17) saturate(1.12);
 }
 .bonus-transition { position: absolute; z-index: 4; inset: 0; overflow: hidden; pointer-events: none }
+.portrait-loading-message {
+  display: none; position: absolute; z-index: 5; inset: auto auto 12px 50%; translate: -50% 0;
+  padding: 6px 12px; border: 1px solid #b8e4f3a0; border-radius: 999px;
+  background: #18243a; color: #eff8ff; font-size: .79rem; white-space: nowrap; pointer-events: none;
+}
+.cabinet.loading-portraits .portrait-loading-message { display: block }
 .bonus-transition::before, .bonus-transition::after {
   content: ''; position: absolute; inset: -10%; pointer-events: none;
   background: radial-gradient(ellipse at center, #ffdb82a8, #e89a4730 45%, transparent 73%);
@@ -910,7 +930,7 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
 .player-choices-panel.opens-up { top: auto; bottom: calc(100% + 6px) }
 .player-choices {
   position: relative; display: grid; max-height: min(11rem, var(--player-choices-height, 11rem));
-  overflow: hidden auto; overscroll-behavior: contain; scrollbar-color: #a76d4b #2b1225;
+  overflow: hidden auto; overscroll-behavior: contain;
 }
 .player-choice {
   min-width: 0; min-height: 42px; padding: 7px 10px; text-align: left; overflow-wrap: anywhere;
@@ -1527,3 +1547,16 @@ main { flex: 1; display: grid; align-items: center; width: 100% }
   color: #ffe2a1;
 }
 #group-created .group-copy-field.startup-secondary:hover { background: #3a1a2e }
+
+
+.symbol-picker-art > .illustration, .symbol-picker-art > .symbol-loading-ring { grid-area: 1 / 1 }
+.symbol-picker-art.is-loading > .illustration { visibility: hidden }
+.symbol-loading-ring {
+  width: clamp(14px, 42cqw, 22px); aspect-ratio: 1; border: 2px solid #e6b36550;
+  border-top-color: var(--gold-light); border-right-color: var(--gold);
+  border-radius: 50%; animation: symbol-loading-spin .75s linear infinite;
+}
+@keyframes symbol-loading-spin { to { transform: rotate(1turn) } }
+@media (prefers-reduced-motion: reduce) {
+  .symbol-loading-ring { animation: none }
+}

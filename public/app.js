@@ -1,5 +1,5 @@
-import { $, compareNames, element, routePath, showFieldError, showToast, sitePath } from './dom.js?v=percorso-sito';
-import { paintSymbol, symbolCatalog } from './symbol-catalog.js?v=fate';
+import { $, compareNames, element, routePath, showFieldError, sitePath } from './dom.js?v=percorso-sito';
+import { loadSlotArtwork, paintSymbol, symbolCatalog } from './symbol-catalog.js?v=fate';
 import { mountStartupReels, animateStartup } from './startup.js';
 import { rollReel } from './reels.js';
 import {
@@ -170,6 +170,7 @@ function warmSpin(state) {
   const next = state.nextSpin;
   if (next?.phase === state.phase && next.number === spinNumber(state)) {
     preparedSpin = { state, result: next.result };
+    if (state.phase === 'bonus') void preparePhotos(state, next.result.cells);
     return preparedSpin;
   }
   const preparation = { state };
@@ -178,6 +179,7 @@ function warmSpin(state) {
     data: { phase: state.phase, number: spinNumber(state) }, signal: AbortSignal.timeout?.(8000),
   }).then(({ result }) => {
     preparation.result = result;
+    if (preparedSpin === preparation && state.phase === 'bonus') void preparePhotos(state, result.cells);
     return result;
   }, () => null);
   return preparation;
@@ -278,32 +280,38 @@ function syncPlayerControls() {
   if (disabled) togglePlayerChoices(false);
 }
 
-function loadPhoto(face, image) {
+function loadPhoto(face, priority) {
   const { photo } = face;
   if (!photoLoads.has(photo)) {
     const controller = new AbortController();
     const entry = { controller };
+    const timer = setTimeout(() => controller.abort(), 6500);
     const pending = fetch(sitePath(photo), {
       headers: playerHeaders(),
       cache: 'no-store',
+      priority,
       signal: controller.signal,
     }).then(response => {
       if (!response.ok) throw new Error('Foto non disponibile');
       return response.blob();
-    }).then(blob => {
-      if (!controller.signal.aborted) entry.source = URL.createObjectURL(blob);
+    }).then(async blob => {
+      controller.signal.throwIfAborted();
+      entry.url = URL.createObjectURL(blob);
+      const preview = new Image();
+      preview.src = entry.url;
+      await preview.decode();
+      controller.signal.throwIfAborted();
+      entry.source = entry.url;
       return entry.source;
     }).catch(() => {
+      if (entry.url) URL.revokeObjectURL(entry.url);
       if (photoLoads.get(photo) === entry) photoLoads.delete(photo);
       return null;
-    });
+    }).finally(() => clearTimeout(timer));
     entry.pending = pending;
     photoLoads.set(photo, entry);
   }
-  const entry = photoLoads.get(photo);
-  return entry.pending.then(source => {
-    if (source && image && !entry.controller.signal.aborted) image.src = source;
-  });
+  return photoLoads.get(photo).pending;
 }
 
 function retainPhotos(faces) {
@@ -312,25 +320,64 @@ function retainPhotos(faces) {
   for (const [url, entry] of photoLoads) {
     if (allowed.has(url)) continue;
     entry.controller.abort();
-    if (entry.source) URL.revokeObjectURL(entry.source);
+    if (entry.url) URL.revokeObjectURL(entry.url);
     photoLoads.delete(url);
   }
 }
 
-function preloadFaces() {
-  for (const face of game.faces?.slice(0, 6) || []) if (face.photo) void loadPhoto(face);
+function visiblePhotoIds(state) {
+  if (state.receipt) return [...(state.last?.cells || []), state.receipt.id];
+  return state.last?.phase === 'bonus' ? state.last.cells : initialBonusCells(state.faces || []);
+}
+
+function initialBonusCells(faces) {
+  const pool = bonusPool(faces);
+  return [0, 1, 2].map(index => pool[index % pool.length]);
+}
+
+function preparePhotos(state, ids = visiblePhotoIds(state), priority = 'high') {
+  if (!state.faces?.length) return Promise.resolve([]);
+  const index = faceIndex(state.faces);
+  return Promise.all([...new Set(ids)].map(id => index.get(id))
+    .filter(face => face?.photo).map(face => loadPhoto(face, priority)));
+}
+
+async function loadPlayerPhotos(state, navigation) {
+  const priority = new Set(visiblePhotoIds(state));
+  const portraits = (state.faces || []).filter(face => face.photo);
+  const queue = [...portraits.filter(face => priority.has(face.id)), ...portraits.filter(face => !priority.has(face.id))];
+  const signal = timedSignal(18000, navigation);
+  for (let offset = 0; offset < queue.length && !signal?.aborted; offset += 8) {
+    await Promise.all(queue.slice(offset, offset + 8).map(face => loadPhoto(face, 'high')));
+  }
+}
+
+function prefetchBonus(state) {
+  const faces = state.faces || [];
+  if (!faces.length) return;
+  const first = (state.bonusCount * 3) % faces.length;
+  const extras = [...faces.slice(first), ...faces.slice(0, first)].slice(0, 3).map(face => face.id);
+  void preparePhotos(state, [...visiblePhotoIds(state), ...(state.nextSpin?.result.cells || [])]);
+  void preparePhotos(state, extras, 'low');
 }
 
 const legacySymbols = { albero: 'canna', regalo: 'cola', festa: 'cola' };
 
-function findFace(id) {
-  if (!game.faces) return;
-  let index = faceIndexes.get(game.faces);
+function faceIndex(faces) {
+  let index = faceIndexes.get(faces);
   if (!index) {
-    index = new Map(game.faces.map(face => [face.id, face]));
-    faceIndexes.set(game.faces, index);
+    index = new Map(faces.map(face => [face.id, face]));
+    faceIndexes.set(faces, index);
   }
-  return index.get(id);
+  return index;
+}
+
+function findFace(id) {
+  return game.faces && faceIndex(game.faces).get(id);
+}
+
+function photoSource(face) {
+  return photoLoads.get(face?.photo)?.source || '';
 }
 
 function symbol(cell, phase, extra = '') {
@@ -342,19 +389,13 @@ function symbol(cell, phase, extra = '') {
   if (face?.initials || face?.photo) {
     const avatar = element('span', 'trial-avatar', face.initials || Array.from(face.name)[0]);
     avatar.style.setProperty('--avatar-hue', String(face.hue ?? 340));
-    node.append(avatar);
-    if (face.photo) {
+    const source = photoSource(face);
+    if (source) {
       const image = element('img');
       image.alt = '';
-      image.decoding = 'async';
-      image.hidden = true;
-      image.addEventListener('load', () => {
-        image.hidden = false;
-        avatar.hidden = true;
-      }, { once: true });
+      image.src = source;
       node.append(image);
-      void loadPhoto(face, image);
-    }
+    } else node.append(avatar);
   } else if (cell === BONUS_SYMBOL) {
     const badge = element('span', 'bonus-badge', 'BONUS');
     badge.setAttribute('aria-hidden', 'true');
@@ -374,7 +415,7 @@ function tile(cell, phase) {
   const node = element('div', 'slot-tile');
   node.dataset.cell = cell ?? '';
   node.dataset.phase = phase;
-  node.dataset.photo = phase === 'bonus' ? findFace(cell)?.photo || '' : '';
+  node.dataset.photo = phase === 'bonus' ? photoSource(findFace(cell)) : '';
   node.append(symbol(cell, phase));
   return node;
 }
@@ -383,7 +424,7 @@ function setReel({ track }, cells, phase, celebrate = false) {
   cells.forEach((cell, index) => {
     let node = track.children[index];
     // Keep settled symbols mounted as the reels stop and the win is revealed.
-    const photo = phase === 'bonus' ? findFace(cell)?.photo || '' : '';
+    const photo = phase === 'bonus' ? photoSource(findFace(cell)) : '';
     if (node?.dataset.cell !== (cell ?? '') || node.dataset.phase !== phase || node.dataset.photo !== photo) {
       const current = node;
       node = tile(cell, phase);
@@ -557,7 +598,7 @@ function render() {
   const pool = bonus ? bonusPool(faces) : [...ids, BONUS_SYMBOL];
   const display = last?.phase === reelPhase ? last : {
     phase: reelPhase,
-    cells: bonus ? [0, 1, 2].map(i => pool[i % pool.length]) : ids.every((id, index) => id === classicSymbolIds[index])
+    cells: bonus ? initialBonusCells(faces) : ids.every((id, index) => id === classicSymbolIds[index])
       ? initial : [...ids.slice(0, 2), BONUS_SYMBOL],
   };
   const board = displayBoard(display, pool, bonus ? game.bonusCount : game.baseCount);
@@ -655,7 +696,8 @@ function revealBonus() {
 async function spin() {
   const { phase } = game;
   const number = spinNumber(game);
-  const pool = phase === 'bonus' ? bonusPool(game.faces) : [...(game.symbolIds || classicSymbolIds), BONUS_SYMBOL];
+  const isBonus = phase === 'bonus';
+  const pool = isBonus ? bonusPool(game.faces) : [...(game.symbolIds || classicSymbolIds), BONUS_SYMBOL];
   playSpinSound(interruptEffects);
   clearShotAward();
   moveSnowman();
@@ -664,6 +706,7 @@ async function spin() {
   let quick = false;
   let boardReady = false;
   let awarded = false;
+  let photoFeedback;
   const interrupted = new Promise(resolve => {
     requestQuickStop = () => {
       if (quick) return;
@@ -691,15 +734,23 @@ async function spin() {
   }
 
   try {
-    const startedAt = performance.now();
-    cabinet.classList.add('running');
-    showPayout([]);
-    $('status').textContent = 'I rulli stanno girando…';
-    if (!motion.matches) {
-      rollers = reels.map((column, index) => rollReel(column, pool, phase, index, tile, () => playSpinSound(tickSound)));
-      arrowRotation?.updatePlaybackRate(idleArrowPeriod / 850);
+    let startedAt;
+    function startReels(rollingPool) {
+      startedAt = performance.now();
+      cabinet.classList.add('running');
+      $('status').textContent = 'I rulli stanno girando…';
+      if (!motion.matches) {
+        rollers = reels.map((column, index) => rollReel(column, rollingPool, phase, index, tile, () => playSpinSound(tickSound)));
+        if (!quick) arrowRotation?.updatePlaybackRate(idleArrowPeriod / 850);
+      }
+      if (!quick) playSpinSound(startSound);
     }
-    playSpinSound(startSound);
+
+    showPayout([]);
+    if (isBonus) {
+      $('status').textContent = 'Caricamento delle foto…';
+      photoFeedback = setTimeout(() => cabinet.classList.add('loading-portraits'), 180);
+    } else startReels(pool);
 
     const recorded = replay ? replaySpin(game, replay) : trial ? trialSpin(phase, number) : null;
     const preparation = recorded ? undefined : warmSpin(game);
@@ -707,6 +758,7 @@ async function spin() {
       data: { phase, number }, signal: AbortSignal.timeout?.(8000),
     }).then(response => {
       warmSpin(response.state);
+      if (response.state.phase === 'trigger') prefetchBonus(response.state);
       return response;
     }, error => ({ error }));
     let result = recorded?.result || preparation?.result;
@@ -721,13 +773,23 @@ async function spin() {
         : await committed;
     }
 
+    if (isBonus) {
+      await preparePhotos(game, result.cells);
+      clearTimeout(photoFeedback);
+      cabinet.classList.remove('loading-portraits');
+      const ready = pool.filter(id => {
+        const face = findFace(id);
+        return !face?.photo || photoSource(face);
+      });
+      startReels(ready.length ? ready : [BONUS_FILLER]);
+    }
     const board = displayBoard(result, pool, number);
     boardReady = true;
     const twoSantas = phase === 'base' && board.slice(0, 2).every(column => column.includes(BONUS_SYMBOL));
     const payouts = result.payouts || [];
     const trigger = phase === 'base' && board.every(column => column.includes(BONUS_SYMBOL));
     const won = phase === 'bonus' && result.cells[0] !== BONUS_FILLER && result.cells.every(cell => cell === result.cells[0]);
-    await waitForReel(Math.max(0, 420 - (performance.now() - startedAt)));
+    if (startedAt !== undefined) await waitForReel(Math.max(0, 420 - (performance.now() - startedAt)));
 
     const remaining = new Set(reels.keys());
     function landColumn(index) {
@@ -777,6 +839,9 @@ async function spin() {
       $('shots').textContent = game.shots + payouts.length;
       $('status').textContent = 'Vincita! +' + shotLabel(payouts.length) + '.';
       playSpinSound(payoutSound);
+    } else if (!trigger && !won) {
+      $('status').textContent = 'Giro a vuoto!';
+      if (!quick) playSpinSound(missSound);
     }
 
     if (!trigger && !won) {
@@ -798,12 +863,9 @@ async function spin() {
         await delay(500);
         animateGift = response.state.phase === 'done';
       }
-    } else if (!payouts.length) {
-      $('status').textContent = 'Giro a vuoto!';
-      if (!quick) playSpinSound(missSound);
     }
     game = response.state;
-    if (game.phase === 'trigger') preloadFaces();
+    if (game.phase === 'trigger' || game.phase === 'bonus') prefetchBonus(game);
     if (!trigger && !won) return payouts.length ? 'Vincita! +' + shotLabel(payouts.length) + '.' : 'Giro a vuoto!';
   } catch (error) {
     if (awarded) {
@@ -814,9 +876,10 @@ async function spin() {
     if (error.name === 'TimeoutError') throw new Error('Risultato in ritardo. Premi SPIN per riprovare.');
     throw error;
   } finally {
+    clearTimeout(photoFeedback);
     lockSpinButton();
     rollers.forEach(roller => roller.stop());
-    cabinet.classList.remove('running', 'bonus-celebrating', 'bonus-suspense', 'gift-locking');
+    cabinet.classList.remove('running', 'bonus-celebrating', 'bonus-suspense', 'gift-locking', 'loading-portraits');
     $('bonus-burst').hidden = true;
     $('burst-sparks').replaceChildren();
     $('reels').removeAttribute('aria-busy');
@@ -826,8 +889,11 @@ async function spin() {
 async function enter() {
   clearShotAward();
   const next = trial || replay ? { ...game, phase: 'bonus' } : await api('game/enter', { post: true });
+  const portraitsReady = preparePhotos(next);
+  prefetchBonus(next);
   const winners = reels.map(({ track }) => track.querySelector('.bonus-symbol'));
   if (motion.matches || !cabinet.animate || winners.some(winner => !winner)) {
+    await portraitsReady;
     game = next;
     render();
     void playSantaLaugh().catch(() => {});
@@ -865,7 +931,7 @@ async function enter() {
         { transform: 'translate(-50%, -50%) scale(1.06)' },
       ], { duration: beat - column * 55, delay: column * 55, easing: 'cubic-bezier(.36,.03,.24,1)', fill: 'both' });
     });
-    await delay(beats.at(-1));
+    await Promise.all([delay(beats.at(-1)), portraitsReady]);
     const oldWidth = gameLayout.getBoundingClientRect().width;
     game = next;
     render();
@@ -912,7 +978,12 @@ async function enter() {
 
 async function loadGame(signal) {
   game = await api('game', { signal });
-  if (['trigger', 'bonus', 'done'].includes(game.phase)) preloadFaces();
+  await prepareGamePortraits();
+}
+
+async function prepareGamePortraits() {
+  if (game.phase === 'trigger' || game.phase === 'bonus') prefetchBonus(game);
+  if (game.phase === 'bonus' || game.phase === 'done') await preparePhotos(game);
 }
 
 async function gameAction(work, { message = '', allowStop = false } = {}) {
@@ -1127,23 +1198,33 @@ $('identify').addEventListener('submit', event => {
   }
   void gameAction(async () => {
     void unlockAudio();
-    if (playerOptions?.testing && playerOptions.names.includes(name)) beginTrial(name);
-    else {
-      try {
-        game = await api('game/identify', { data: { name }, player: false });
-      } catch (error) {
-        if (!groupCode || ![401, 409].includes(error.status)) throw error;
-        try { await refreshGroupNames(); } catch { /* Il prossimo aggiornamento riprova. */ }
-        $('player-name-error').textContent = error.message;
-        $('player-name-error').hidden = false;
-        return;
+    const submit = $('identify-submit');
+    submit.textContent = 'Caricamento della slot…';
+    try {
+      if (playerOptions?.testing && playerOptions.names.includes(name)) beginTrial(name);
+      else {
+        try {
+          game = await api('game/identify', { data: { name }, player: false });
+        } catch (error) {
+          if (!groupCode || ![401, 409].includes(error.status)) throw error;
+          try { await refreshGroupNames(); } catch { /* Il prossimo aggiornamento riprova. */ }
+          $('player-name-error').textContent = error.message;
+          $('player-name-error').hidden = false;
+          return;
+        }
       }
+      await Promise.all([loadSlotArtwork(game.symbolIds), loadPlayerPhotos(game)]).catch(error => {
+        game = { phase: 'failed', faces: [] };
+        throw error;
+      });
+      $('player-name-error').hidden = true;
+      submit.textContent = 'Inizia a giocare';
+      await revealSlotAfterIdentify();
+      field.value = '';
+      syncPlayerChoice();
+    } finally {
+      submit.textContent = 'Inizia a giocare';
     }
-    if (['trigger', 'bonus', 'done'].includes(game.phase)) preloadFaces();
-    $('player-name-error').hidden = true;
-    await revealSlotAfterIdentify();
-    field.value = '';
-    syncPlayerChoice();
   });
 });
 
@@ -1159,39 +1240,55 @@ $('change-player').addEventListener('click', () => gameAction(async () => {
 }));
 
 let validatedOptions;
-async function prepareSlot(navigation) {
+async function prepareSlot(navigation, report = () => {}) {
   const signal = timedSignal(12000, navigation);
   const cached = validatedOptions?.code === groupCode ? validatedOptions.options : null;
   validatedOptions = null;
-  const [choices, current] = await Promise.allSettled([
-    cached || api('game/options', { player: false, signal }),
-    api('game', { signal }),
-  ]);
+  let artwork;
+  const options = Promise.resolve(cached || api('game/options', { player: false, signal })).then(value => {
+    if (!signal?.aborted && value.symbolIds) artwork = loadSlotArtwork(value.symbolIds).catch(error => error);
+    return value;
+  });
+  const [choices, current] = await Promise.allSettled([options, api('game', { signal })]);
   navigation?.throwIfAborted();
   if (choices.status === 'rejected') throw choices.reason;
+  report(25);
   updatePlayerOptions(choices.value);
+  let next;
   if (current.status === 'fulfilled') {
-    game = current.value;
-    if (['trigger', 'bonus', 'done'].includes(game.phase)) preloadFaces();
+    next = current.value;
   } else if (choices.value.testing || (groupCode && current.reason.status === 401)) {
-    game = { phase: 'identify', faces: [] };
+    next = { phase: 'identify', faces: [] };
   } else if (!groupCode && current.reason.status === 401) {
     throw new Error('Apri il link personale ricevuto dall’organizzatore.');
   } else {
     throw current.reason;
   }
+  let completed = 25;
+  function advance(amount) { report(completed += amount); }
+  await Promise.all([
+    (artwork || loadSlotArtwork(next.symbolIds)).then(error => {
+      if (error) throw error;
+      advance(30);
+    }),
+    loadPlayerPhotos(next, navigation).then(() => advance(35)),
+  ]);
+  navigation?.throwIfAborted();
+  game = next;
 }
 
-async function startGame(navigation) {
+async function startGame(navigation, report) {
   render();
   try {
-    await prepareSlot(navigation);
+    await prepareSlot(navigation, report);
     render();
+    return true;
   } catch (error) {
     if (navigation.aborted) return;
     game = { phase: 'failed', faces: [] };
     render();
     $('status').textContent = error.message;
+    return false;
   }
 }
 
@@ -1216,16 +1313,15 @@ function refreshGroupNames() {
 }
 
 async function finishStartup(loader, signal) {
-  const slot = (async () => {
+  await animateStartup(loader, signal, async report => {
     await actionDone;
     if (signal.aborted) return;
     trial = null;
     replay = null;
     preparedSpin = null;
     game = { phase: 'loading', faces: [] };
-    await startGame(signal);
-  })();
-  await animateStartup(loader, signal, slot, motion);
+    return startGame(signal, report);
+  }, motion);
   if (signal.aborted) return;
   const header = document.querySelector('.top');
   header.inert = false;
@@ -1273,7 +1369,6 @@ function openSlot() {
   }
 
   function showRoute(animate = false) {
-    $('join-copy-note').hidden = $('join-copy-fallback').hidden = true;
     navigation?.abort();
     validating?.abort();
     namesRequest?.controller.abort();
@@ -1337,34 +1432,13 @@ function openSlot() {
 
   loader.addEventListener('click', event => {
     const link = event.target.closest('a[href]');
-    if (!link || link.hasAttribute('data-privacy-link') || event.defaultPrevented || event.button !== 0 ||
+    if (!link || (link.target && link.target !== '_self') || event.defaultPrevented || event.button !== 0 ||
       event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    const invite = link.id === 'enter-created-group' ? $('group-invite-link').textContent : '';
-    // Start the clipboard operation in the tap handler, while iOS still grants activation.
-    const copy = invite && (async () => {
-      try { await navigator.clipboard.writeText(invite); return true; }
-      catch { return false; }
-    })();
     if (!mutedPreview) void playMusic();
     if (link.id === 'open-create' && !$('group-created').hidden) creation?.reset();
     history.pushState(null, '', link.href);
     showRoute(true);
-    if (copy) {
-      const current = navigation.signal;
-      copy.then(copied => {
-        if (current.aborted) return;
-        if (copied) {
-          showToast('Link d’invito copiato');
-        } else {
-          $('join-copy-note').hidden = false;
-          const fallback = $('join-copy-fallback');
-          fallback.value = invite;
-          fallback.hidden = false;
-          fallback.onfocus = () => fallback.select();
-        }
-      });
-    }
   });
   window.addEventListener('popstate', () => showRoute(true));
   function returnToMenu() {

@@ -241,10 +241,11 @@ export function bonusChime() {
 }
 
 export function missSound() {
+  duck(.34, .68);
   [659.25, 523.25, 392].forEach((hz, index) => {
     const delay = index * .07;
-    tone(hz, delay, .19, .09, 'triangle');
-    tone(hz * 2, delay, .11, .023);
+    tone(hz, delay, .19, .15, 'triangle');
+    tone(hz * 2, delay, .11, .035);
   });
 }
 
@@ -258,11 +259,11 @@ export function bonusSuspenseSound() {
 }
 
 export function payoutSound() {
-  duck(.65);
+  duck(.56, .48);
   [659.25, 880, 1046.5, 1318.51].forEach((hz, index) => {
     const delay = index * .079;
-    tone(hz, delay, .27, .16, 'triangle');
-    tone(hz * 2, delay, .18, .049);
+    tone(hz, delay, .27, .22, 'triangle');
+    tone(hz * 2, delay, .18, .06);
   });
   noise(.22, .21, .075, 2750, .72);
 }

@@ -18,13 +18,13 @@ for (const name of await readdir('public')) {
 }
 await writeFile(directory + '/manifest.json', JSON.stringify(media));
 const mediaPath = name => '/secretsantaslot/media/' + media[name];
-for (const name of ['style.css', 'audio.js']) {
+for (const name of ['style.css', 'audio.js', 'symbol-catalog.js']) {
   assets[name] = assets[name].replace(/\.\/([\w-]+\.(?:webp|mp3|svg))(?:\?v=[\w-]+)?/g, (_, file) => mediaPath(file));
 }
 const sheets = Object.fromEntries(Object.keys(media).filter(name => name.startsWith('pacchetto-'))
   .map(name => [name.slice(10,-5), mediaPath(name)]));
 assets['symbol-catalog.js'] = assets['symbol-catalog.js'].replace(
-  "'./pacchetto-' + item.sheet + '.webp?v=ricerca-simboli'", 'sheetUrls[item.sheet]',
+  "'./pacchetto-' + sheet + '.webp?v=ricerca-simboli'", 'sheetUrls[sheet]',
 ) + '\nconst sheetUrls = ' + JSON.stringify(sheets) + ';\n';
 
 // Version the import graph too, so old tabs never cache new code under old URLs.

@@ -1,6 +1,6 @@
 import { bindChoiceMenu } from './choice-menu.js';
 import { $, element, showFieldError } from './dom.js?v=ordine-nomi';
-import { paintSymbol, symbolCatalog, symbolPacks } from './symbol-catalog.js?v=fate';
+import { paintSymbol, symbolCatalog, symbolPacks, loadSymbolSheet } from './symbol-catalog.js?v=fate';
 
 const classic = symbolPacks[0];
 const packOrder = [classic, ...symbolPacks.slice(1).sort((a, b) => a.name.localeCompare(b.name, 'it'))];
@@ -60,6 +60,7 @@ export function setupSymbolPicker() {
   const matches = $('group-symbol-matches');
   const more = $('group-symbol-more');
   const results = $('group-symbol-results');
+  let visibleLoad = 0;
   const count = $('group-symbol-count');
   const hint = $('group-symbol-hint');
   const touchLayout = window.matchMedia('(hover: none)');
@@ -77,10 +78,11 @@ export function setupSymbolPicker() {
   function setExpanded(expanded) {
     panel.hidden = !expanded;
     toggle.setAttribute('aria-expanded', String(expanded));
-    if (expanded) render();
+    if (expanded) renderResults();
     else {
       showPackMenu(false);
       showRemoval();
+      trackArtwork(new Set());
     }
   }
 
@@ -91,9 +93,22 @@ export function setupSymbolPicker() {
     renderPack();
   });
 
-  function art(id) {
+  function art(id, loads) {
     const icon = element('span', 'symbol-picker-art');
     icon.append(paintSymbol(id));
+    const { sheet } = symbolCatalog.get(id);
+    const loading = !panel.hidden && loadSymbolSheet(sheet);
+    if (loading) {
+      icon.classList.add('is-loading');
+      const ring = element('span', 'symbol-loading-ring');
+      ring.setAttribute('aria-hidden', 'true');
+      icon.append(ring);
+      loads?.add(loading);
+      loading.then(() => {
+        icon.classList.remove('is-loading');
+        ring.remove();
+      });
+    }
     return icon;
   }
 
@@ -111,6 +126,15 @@ export function setupSymbolPicker() {
     renderResults();
   }
 
+  function trackArtwork(loads) {
+    const current = ++visibleLoad;
+    results.setAttribute('aria-busy', String(loads.size > 0));
+    if (!loads.size) return;
+    Promise.all(loads).then(() => {
+      if (current === visibleLoad) results.setAttribute('aria-busy', 'false');
+    });
+  }
+
   function renderResults() {
     const words = normalize(search.value).split(' ').filter(Boolean);
     const searching = words.length > 0;
@@ -121,18 +145,21 @@ export function setupSymbolPicker() {
     matches.textContent = items.length === 0 ? 'Nessun simbolo trovato.'
       : items.length === 1 ? '1 simbolo trovato' : items.length + ' simboli trovati';
     more.hidden = limit >= items.length;
-    results.replaceChildren(...items.slice(0, limit).map(({ id, theme }) => {
+    const visible = items.slice(0, limit);
+    const loads = new Set();
+    results.replaceChildren(...visible.map(({ id, theme }) => {
       const { name } = symbolCatalog.get(id);
       const button = element('button', 'symbol-picker-item');
       button.type = 'button';
       button.dataset.symbol = id;
       button.title = name;
       button.setAttribute('aria-label', searching ? name + ' · ' + theme : name);
-      button.append(art(id), element('span', 'symbol-picker-name', name));
+      button.append(art(id, loads), element('span', 'symbol-picker-name', name));
       if (searching) button.append(element('span', 'symbol-picker-theme', theme));
       button.append(trashIcon());
       return button;
     }));
+    trackArtwork(loads);
     render();
   }
 

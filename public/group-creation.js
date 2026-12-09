@@ -504,7 +504,10 @@ export function setupGroupCreation({ api, inviteUrl }) {
       const form = new FormData();
       for (const [index, { field }] of participants.entries()) {
         const portrait = portraits.get(field.id);
-        if (portrait) form.append('photo-' + index, portrait.blob, 'ritratto.jpg');
+        if (portrait) {
+          const extension = portrait.blob.type === 'image/webp' ? 'webp' : 'jpg';
+          form.append('photo-' + index, portrait.blob, 'ritratto.' + extension);
+        }
       }
       const hasPhotos = !form.entries().next().done;
       if (hasPhotos) form.set('group', JSON.stringify({ ...group, photoPermission }));
@@ -572,7 +575,6 @@ export function setupGroupCreation({ api, inviteUrl }) {
     $('group-created-count').textContent = count == null ? 'Caricamento partecipanti…' : participantLabel(count);
     $('group-invite-code').textContent = code;
     $('group-invite-link').textContent = inviteUrl(code, false);
-    $('enter-created-group').href = inviteUrl(code);
     $('create-group').hidden = true;
     $('group-created').hidden = false;
     $('ticket-url').hidden = true;

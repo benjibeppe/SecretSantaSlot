@@ -220,6 +220,56 @@ export function validSymbolIds(ids) {
     new Set(ids).size === ids.length && ids.every(id => symbolCatalog.has(id));
 }
 
+export function symbolSheetUrl(sheet) {
+  return new URL('./pacchetto-' + sheet + '.webp?v=ricerca-simboli', import.meta.url).href;
+}
+
+const decodedImages = new Set();
+const pendingImages = new Map();
+
+function loadImage(url) {
+  if (decodedImages.has(url)) return null;
+  if (!pendingImages.has(url)) {
+    const loading = new Promise(resolve => {
+      const image = new Image();
+      let settled = false;
+      const finish = loaded => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        image.onload = image.onerror = null;
+        if (loaded) decodedImages.add(url);
+        resolve(loaded);
+      };
+      const timer = setTimeout(() => finish(false), 12000);
+      image.onload = () => {
+        if (image.decode) void image.decode().then(() => finish(true), () => finish(false));
+        else finish(true);
+      };
+      image.onerror = () => finish(false);
+      image.src = url;
+    }).finally(() => pendingImages.delete(url));
+    pendingImages.set(url, loading);
+  }
+  return pendingImages.get(url);
+}
+
+export function loadSymbolSheet(sheet) {
+  return loadImage(symbolSheetUrl(sheet));
+}
+
+export async function loadSlotArtwork(ids = []) {
+  const sheets = new Set(['classico', ...ids.map(id => symbolCatalog.get(id)?.sheet).filter(Boolean)]);
+  const artwork = [
+    ...Array.from(sheets, loadSymbolSheet),
+    loadImage(new URL('./babbo-natale-bonus.webp', import.meta.url).href),
+    loadImage(new URL('./fiocchi-bonus.svg', import.meta.url).href),
+  ];
+  if ((await Promise.all(artwork)).includes(false)) {
+    throw new Error('Alcuni simboli non si sono caricati. Premi Riprova.');
+  }
+}
+
 export function paintSymbol(id) {
   const item = symbolCatalog.get(id);
   if (!item) return;
@@ -227,7 +277,7 @@ export function paintSymbol(id) {
   graphic.className = 'illustration pack-art';
   graphic.setAttribute('aria-hidden', 'true');
   graphic.style.setProperty('--sprite-ratio', '1');
-  graphic.style.backgroundImage = 'url("' + new URL('./pacchetto-' + item.sheet + '.webp?v=ricerca-simboli', import.meta.url) + '")';
+  graphic.style.backgroundImage = 'url("' + symbolSheetUrl(item.sheet) + '")';
   graphic.style.backgroundPosition = (item.index % 5) * 25 + '% ' + Math.floor(item.index / 5) * 100 + '%';
   return graphic;
 }

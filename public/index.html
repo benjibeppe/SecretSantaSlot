@@ -85,7 +85,7 @@
                   autocomplete="off" enterkeyhint="search" aria-controls="group-symbol-results">
               </label>
               <p id="group-symbol-matches" role="status" hidden></p>
-              <div id="group-symbol-results" role="group" aria-label="Simboli del catalogo"></div>
+              <div id="group-symbol-results" role="group" aria-label="Simboli del catalogo" aria-busy="false"></div>
               <button id="group-symbol-more" type="button" class="symbol-picker-more" hidden>Mostra altri simboli</button>
             </div>
           </section>
@@ -216,7 +216,6 @@
             </div>
           </details>
           <input id="group-copy-fallback" class="group-copy-fallback" type="text" aria-label="Testo da copiare" readonly hidden>
-          <a id="enter-created-group" class="startup-go" href="{{site_base}}/partecipa">Partecipa</a>
         </div>
         <div class="menu-footer">
           <button type="button" class="menu-link">Menu</button>
@@ -228,8 +227,6 @@
           <label for="group-join-code">Codice del Secret Santa</label>
           <input id="group-join-code" name="codice" type="text" placeholder="Inserisci il codice"
             autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="group-join-error">
-          <label id="join-copy-note" for="join-copy-fallback" hidden>Puoi copiare il link d’invito qui.</label>
-          <input id="join-copy-fallback" type="text" aria-label="Link d’invito da copiare" readonly hidden>
           <p id="group-join-error" class="group-error" role="status" hidden></p>
           <button id="group-join-submit" class="startup-go" type="submit">Avvia</button>
         </form>
@@ -239,7 +236,7 @@
       </section>
     </div>
     <footer class="startup-privacy">
-      <a class="privacy-link" href="{{site_base}}/privacy" target="_blank" rel="noopener" data-privacy-link>Informativa privacy</a>
+      <a class="privacy-link" href="{{site_base}}/privacy" target="_blank" rel="noopener">Informativa privacy</a>
     </footer>
   </div>
   <div id="bonus-burst" class="bonus-burst" aria-hidden="true" hidden>
@@ -301,6 +298,7 @@
               </div>
               <div id="shot-award" class="shot-award" aria-hidden="true" hidden></div>
               <div id="bonus-transition" class="bonus-transition" aria-hidden="true" hidden></div>
+              <span class="portrait-loading-message" aria-hidden="true">Caricamento foto…</span>
             </div>
             <div class="deck">
               <div class="status" id="status" role="status">Apertura della slot…</div>

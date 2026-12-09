@@ -198,6 +198,19 @@ test('inviti personali, permessi, sorteggio, doppio spin, riapertura e risultati
   database.close();
 });
 
+test('su pesji.com la slot risponde solo sotto /secretsantaslot', async () => {
+  for (const host of ['pesji.com', 'www.pesji.com']) {
+    const origin = 'https://' + host;
+    for (const path of ['/', '/crea', '/secretsantaslot-altro']) {
+      const response = await worker.fetch(new Request(origin + path), {});
+      assert.equal(response.status, 404);
+    }
+    const response = await worker.fetch(new Request(origin + '/secretsantaslot/demo'), {});
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get('location'), '/secretsantaslot');
+  }
+});
+
 test('i vecchi URL della demo rimandano al link comune', async () => {
   const response = await worker.fetch(new Request('https://local.test/demo'), {});
   assert.equal(response.status, 302);
@@ -400,6 +413,7 @@ test('le foto ritagliate accompagnano il tris e sono private al gruppo', async t
   };
   const names = ['Giulia', 'Luca', 'Marta'];
   const jpeg = Uint8Array.of(255, 216, 255, 224, 255, 217);
+  const webp = Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAAAdQ1f7LJ/8PAA==', 'base64');
   const groupedSymbols = [...symbolPacks.find(pack => pack.id === 'natale').ids.slice(0, 9), 'rum'];
   const form = photoPermission => {
     const data = new FormData();
@@ -418,7 +432,9 @@ test('le foto ritagliate accompagnano il tris e sono private al gruppo', async t
   const bad = form(true);
   bad.set('photo-3', bad.get('photo-1'));
   assert.equal((await call('groups', { data: bad })).status, 400);
-  const created = await call('groups', { data: form(true) });
+  const withWebp = form(true);
+  withWebp.set('photo-2', new Blob([webp], { type: 'image/webp' }), 'ritratto.webp');
+  const created = await call('groups', { data: withWebp });
   assert.equal(created.status, 201);
   const { code } = await created.json();
   const join = async (group, name) => {
@@ -432,12 +448,13 @@ test('le foto ritagliate accompagnano il tris e sono private al gruppo', async t
   assert.deepEqual(game.symbolIds, groupedSymbols);
   assert.deepEqual(JSON.parse(database.prepare('SELECT slot_symbols FROM secret_santa_groups WHERE code=?').get(code).slot_symbols), groupedSymbols);
   const luca = game.faces.find(face => face.name === 'Luca');
-  assert(game.faces.every(face => face.photo === undefined));
   const photoPath = 'photos/' + luca.id;
+  assert.equal(luca.photo, '/api/' + photoPath + '?gruppo=' + code);
+  assert.equal(game.faces.find(face => face.name === 'Giulia'), undefined);
   assert.equal((await call(photoPath, { code })).status, 401);
   assert.equal((await call(photoPath, { cookie })).status, 401);
 
-  assert.equal((await call(photoPath, { code, cookie })).status, 404);
+  assert.equal((await call(photoPath, { code, cookie })).status, 200);
   database.prepare('UPDATE participants SET trigger_at=1, win_at=1 WHERE group_code=?').run(code);
   const spin = phase => call('game/spin', { code, cookie, data: { phase, number: 1 } });
   const prepared = await call('game/prepare', { code, cookie, data: { phase: 'base', number: 1 } });
@@ -457,7 +474,13 @@ test('le foto ritagliate accompagnano il tris e sono private al gruppo', async t
   assert.equal(response.headers.get('cache-control'), 'private, no-store');
   assert.equal(response.headers.get('cross-origin-resource-policy'), 'same-origin');
   assert.deepEqual(new Uint8Array(await response.arrayBuffer()), jpeg);
+  const marta = triggered.faces.find(face => face.name === 'Marta');
+  const compressed = await call('photos/' + marta.id, { code, cookie });
+  assert.equal(compressed.status, 200);
+  assert.equal(compressed.headers.get('content-type'), 'image/webp');
+  assert.deepEqual(Buffer.from(await compressed.arrayBuffer()), webp);
   const self = await join(code, 'Luca');
+  assert.equal((await call(photoPath, { code, cookie: self.cookie })).status, 404);
   const beforeBonus = await call('game/spin', { code, cookie: self.cookie, data: { phase: 'base', number: 1 } });
   const ownState = (await beforeBonus.json()).state;
   assert.equal(ownState.phase, 'trigger');

@@ -37,50 +37,58 @@ export function mountStartupReels(symbol) {
   }));
 }
 
-export async function animateStartup(loader, signal, slot, motion) {
-  const started = performance.now();
-  const duration = 2500;
-  const reveal = 420;
-  const rollTime = duration - reveal;
-  const reels = motion.matches ? [] : [...$('startup-reels').querySelectorAll('.startup-strip')].flatMap((strip, index) => {
-    const travel = strip.getBoundingClientRect().height - strip.firstElementChild.getBoundingClientRect().height;
-    const animation = strip.animate?.([
-      { transform: 'translateY(' + -travel + 'px)' },
-      { transform: 'translateY(0)' },
-    ], { duration: rollTime - (2 - index) * 270, easing: 'cubic-bezier(.25,.12,.32,1)', fill: 'both' });
-    return animation ? [animation] : [];
+export async function animateStartup(loader, signal, load, motion) {
+  const animations = [];
+  const strips = motion.matches ? [] : [...$('startup-reels').querySelectorAll('.startup-strip')];
+  const rolls = strips.map((strip, index) => {
+    const height = strip.firstElementChild.getBoundingClientRect().height;
+    const start = -(strip.childElementCount - 1) * height;
+    const roll = strip.animate([
+      { transform: 'translateY(' + start + 'px)' },
+      { transform: 'translateY(' + (start + height * 3) + 'px)' },
+    ], { duration: 540 - index * 75, iterations: Infinity });
+    animations.push(roll);
+    return roll;
   });
-  let frame;
   let value = -1;
   function progress(next) {
-    if (value === next) return;
+    if (signal.aborted || value === next) return;
     value = next;
     $('startup-percent').textContent = value + '%';
     $('startup-progress').setAttribute('aria-valuenow', String(value));
     $('startup-fill').style.setProperty('--ready', String(value / 100));
   }
-  function update(now) {
-    progress(Math.min(99, Math.max(0, Math.floor(100 * (now - started) / rollTime))));
-    if (value < 99) frame = requestAnimationFrame(update);
-  }
   function stopAnimation() {
-    cancelAnimationFrame(frame);
-    reels.forEach(animation => animation.cancel());
+    animations.forEach(animation => animation.cancel());
   }
   progress(0);
-  frame = requestAnimationFrame(update);
   signal.addEventListener('abort', stopAnimation, { once: true });
   try {
-    if (reels.length) await Promise.all(reels.map(animation => animation.finished.catch(() => {})));
-    else await new Promise(resolve => setTimeout(resolve, rollTime));
+    const minimum = strips.length ? new Promise(resolve => setTimeout(resolve, 850)) : null;
+    const ready = await load(progress);
     if (signal.aborted) return;
-    cancelAnimationFrame(frame);
-    progress(100);
+    if (!ready) {
+      loader.hidden = true;
+      return;
+    }
+    await minimum;
+    if (signal.aborted) return;
+    const settling = strips.map((strip, index) => {
+      const current = getComputedStyle(strip).transform;
+      rolls[index].cancel();
+      const landing = strip.animate([
+        { transform: current },
+        { transform: 'translateY(0)' },
+      ], { duration: 850 + index * 265, easing: 'cubic-bezier(.25,.12,.32,1)', fill: 'both' });
+      animations.push(landing);
+      return landing.finished.then(() => progress(94 + index * 2), () => {});
+    });
+    await Promise.all(settling);
+    if (signal.aborted) return;
     loader.classList.add('landed');
-    await slot;
-    if (signal.aborted) return;
+    progress(100);
     loader.classList.add('ready');
-    await new Promise(resolve => setTimeout(resolve, reveal));
+    if (strips.length) await new Promise(resolve => setTimeout(resolve, 420));
     if (signal.aborted) return;
     loader.hidden = true;
   } finally {

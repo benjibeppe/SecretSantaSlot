@@ -1,6 +1,7 @@
 import { $, showFieldError } from './dom.js?v=ordine-nomi';
 
 const size = 360;
+const uploadSize = 288;
 const inputLimit = 25 * 1024 * 1024;
 const highEfficiencyPhoto = /\.hei[cf]$/i;
 
@@ -14,6 +15,14 @@ function openGalleryImage(file, url) {
     if (typeof createImageBitmap !== 'function') throw error;
     return createImageBitmap(file);
   });
+}
+
+async function encodePortrait(canvas) {
+  const encode = (type, quality) => new Promise(resolve => canvas.toBlob(resolve, type, quality));
+  const webp = await encode('image/webp', .82).catch(() => null);
+  if (webp?.type === 'image/webp') return webp;
+  const jpeg = await encode('image/jpeg', .78);
+  return jpeg?.type === 'image/jpeg' ? jpeg : null;
 }
 
 export function setupPortraitEditor() {
@@ -365,20 +374,22 @@ export function setupPortraitEditor() {
     });
   }
 
-  confirm.addEventListener('click', () => {
+  confirm.addEventListener('click', async () => {
     if (!source || !permission.checked) return;
     const current = ++operation;
     confirm.disabled = true;
-    canvas.toBlob(blob => {
-      if (current !== operation || !session) return;
-      if (!blob || blob.type !== 'image/jpeg') {
-        confirm.disabled = false;
-        error('Impossibile salvare il ritaglio. Riprova.');
-        return;
-      }
-      session.save(blob);
-      close();
-    }, 'image/jpeg', .88);
+    const upload = document.createElement('canvas');
+    upload.width = upload.height = uploadSize;
+    upload.getContext('2d').drawImage(canvas, 0, 0, uploadSize, uploadSize);
+    const blob = await encodePortrait(upload).catch(() => null);
+    if (current !== operation || !session) return;
+    if (!blob) {
+      confirm.disabled = false;
+      error('Impossibile salvare il ritaglio. Riprova.');
+      return;
+    }
+    session.save(blob);
+    close();
   });
   remove.addEventListener('click', () => {
     session?.save(null);
