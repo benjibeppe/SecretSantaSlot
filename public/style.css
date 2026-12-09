@@ -102,7 +102,7 @@ body:has(#startup[hidden]):has(.game-layout:not([hidden]) .cabinet.bonus) .bonus
   background: radial-gradient(ellipse at top, #692538, #240e1f 75%);
   box-shadow: 0 0 0 5px #f0ad6717, 0 0 0 10px #180c1569, 0 25px 65px #0f070ecc, inset 0 0 24px #290c2680;
 }
-.startup-marquee h2 {
+.startup-marquee h1 {
   margin: 0; color: #ffebc1; font: bold clamp(2.2rem, 8vw, 4.65rem)/.87 var(--serif);
   letter-spacing: -.075em; text-shadow: 0 2px #8b3c3b, 0 0 30px #fda24b48;
 }
@@ -157,6 +157,7 @@ body:has(#startup[hidden]):has(.game-layout:not([hidden]) .cabinet.bonus) .bonus
   28% { opacity: 1; transform: translateY(-.22rem) }
 }
 .startup-actions, .group-form, .group-names { display: grid; gap: .75rem }
+.startup-actions p { margin: 0 0 .25rem; color: var(--cream); font-size: .9rem; line-height: 1.4 }
 .startup-secondary {
   color: #ffe2a1; background: #311423; border-color: #e0af686b;
   box-shadow: 0 3px 0 #170b15;

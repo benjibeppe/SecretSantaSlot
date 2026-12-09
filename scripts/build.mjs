@@ -14,7 +14,7 @@ for (const name of await readdir('public')) {
     media[name] = versioned;
     await writeFile(directory + '/' + versioned, bytes);
   }
-  assets[name] = bytes.toString(/\.(webp|woff2|mp3)$/.test(name) ? 'base64' : 'utf8');
+  assets[name] = bytes.toString(/\.(webp|woff2|mp3|jpg)$/.test(name) ? 'base64' : 'utf8');
 }
 await writeFile(directory + '/manifest.json', JSON.stringify(media));
 const mediaPath = name => '/secretsantaslot/media/' + media[name];

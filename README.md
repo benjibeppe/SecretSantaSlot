@@ -4,6 +4,8 @@
 
 Organizza lo scambio di regali tra amici e scopri il tuo destinatario giocando a una slot natalizia.
 
+![La slot classica con simboli illustrati e la slot Bonus con tre ritratti fittizi](public/anteprima.jpg)
+
 ## Come si gioca
 
 1. Crea una lista con almeno tre nomi diversi. Puoi aggiungere foto ritagliate, esclusioni, budget e data dello scambio. Se lasci vuota la scelta dei simboli, giochi con il pacchetto Classico.

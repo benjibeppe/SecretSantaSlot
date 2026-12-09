@@ -11,7 +11,7 @@ const headers = {
 const types = {
   html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8',
   css: 'text/css; charset=utf-8', webp: 'image/webp', svg: 'image/svg+xml',
-  woff2: 'font/woff2', mp3: 'audio/mpeg',
+  woff2: 'font/woff2', mp3: 'audio/mpeg', jpg: 'image/jpeg', xml: 'application/xml; charset=utf-8',
 };
 const photoTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/avif']);
 const MiB = 1024 * 1024;
@@ -755,6 +755,7 @@ function serveAsset(request, path, env, siteBase) {
   requireThat(asset, 404, 'Pagina non trovata.');
   const type = file.split('.').pop();
   const responseHeaders = { ...headers, 'content-type': types[type], 'cache-control': page ? 'no-store' : 'public,max-age=0,must-revalidate' };
+  if (page && !privacy && path !== '/') responseHeaders['x-robots-tag'] = 'noindex, follow';
   if (mediaName || (!page && new URL(request.url).searchParams.get('v') === BUILD_VERSION)) {
     responseHeaders['cache-control'] = 'public,max-age=31536000,immutable';
   }
@@ -774,7 +775,7 @@ function serveAsset(request, path, env, siteBase) {
   }
   if (type === 'mp3') return serveMusic(request, asset, responseHeaders);
   if (request.method === 'HEAD') return new Response(null, { headers: responseHeaders });
-  return new Response(['webp', 'woff2'].includes(type) ? decodeBinary(asset) : asset, { headers: responseHeaders });
+  return new Response(['webp', 'woff2', 'jpg'].includes(type) ? decodeBinary(asset) : asset, { headers: responseHeaders });
 }
 
 export default {
